@@ -42,9 +42,14 @@ export function draftsNano(column: "month" | "day", key: string, subject?: strin
   const args = subject === undefined ? [key] : [key, subject];
   return one<{ nano: number }>(`SELECT ${SPENT} AS nano FROM drafts WHERE ${column}=?${who}`, ...args)?.nano ?? 0;
 }
+// What the configurator proposals spent (their own calls, lib/configure.ts):
+// part of the global cost and the budget, never of anyone's question counts.
+export function configureNano(column: "month" | "day", key: string) {
+  return one<{ nano: number }>(`SELECT ${SPENT} AS nano FROM configures WHERE ${column}=?`, key)?.nano ?? 0;
+}
 const withInsights = (t: Totals, column: "month" | "day", key: string): Totals => ({
   questions: t.questions,
-  nano: t.nano + insightsNano(column, key) + draftsNano(column, key),
+  nano: t.nano + insightsNano(column, key) + draftsNano(column, key) + configureNano(column, key),
 });
 const monthTotals = (at: number) => withInsights(totals("month=?", monthKey(at)), "month", monthKey(at));
 const dayTotals = (at: number) => withInsights(totals("day=?", dayKey(at)), "day", dayKey(at));
@@ -97,7 +102,7 @@ function firstBreach(settings: Settings, source: Source, subject: string, ip: st
   return null;
 }
 
-export function recordRejection(source: Source, scope: LimitScope | "off", at = now()) {
+export function recordRejection(source: Source | "configure", scope: LimitScope | "off", at = now()) {
   run(
     "INSERT INTO rejections(day,source,scope,count) VALUES(?,?,?,1) ON CONFLICT(day,source,scope) DO UPDATE SET count=count+1",
     dayKey(at),
@@ -205,7 +210,9 @@ export function settleStale(at = now(), olderThanMs = 10 * MINUTE) {
   for (const q of staleInsights) settleInsight(q.id, { status: "error", error: "interrupted", costNano: q.reserved_nano }, at);
   const staleDrafts = all<{ id: number; reserved_nano: number }>("SELECT id,reserved_nano FROM drafts WHERE status='pending' AND at<?", at - olderThanMs);
   for (const q of staleDrafts) settleDraft(q.id, { status: "error", error: "interrupted", costNano: q.reserved_nano }, at);
-  return stale.length + staleInsights.length + staleDrafts.length;
+  const staleConfigures = all<{ id: number; reserved_nano: number }>("SELECT id,reserved_nano FROM configures WHERE status='pending' AND at<?", at - olderThanMs);
+  for (const q of staleConfigures) settleConfigure(q.id, { status: "error", error: "interrupted", costNano: q.reserved_nano }, at);
+  return stale.length + staleInsights.length + staleDrafts.length + staleConfigures.length;
 }
 
 // ---- the insight summaries (lib/insights.ts) ------------------------------
@@ -391,11 +398,112 @@ export function settleDraft(id: number, o: DraftOutcome, at = now()) {
 export const draftReservedNano = (id: number) =>
   one<{ reserved_nano: number }>("SELECT reserved_nano FROM drafts WHERE id=? AND status='pending'", id)?.reserved_nano ?? 0;
 
+// ---- the configurator proposals (lib/configure.ts) ----------------------------
+// A proposal is not a question either: its own row in `configures`, its own
+// reservation, the same rule. In one BEGIN IMMEDIATE transaction: the
+// monthly budget and the global cost limits (shared with everything else),
+// the configurator's own caps for everyone together (settings.configure
+// perDay, costPerDayUsd), the session's proposals per hour and per day and
+// the hashed address's (× IP_FACTOR); then the maximum cost is reserved.
+
+const configureCount = (where: string, ...args: (string | number)[]) =>
+  one<{ n: number }>(`SELECT COUNT(*) AS n FROM configures WHERE ${where}`, ...args)?.n ?? 0;
+
+// Proposals left today for a session.
+export function configuresLeftToday(settings: Settings, subject: string, at = now()) {
+  return Math.max(0, settings.configure.perSessionDay - configureCount("subject=? AND day=?", subject, dayKey(at)));
+}
+
+// Whether the configurator's own daily caps leave room for one more of `cost`.
+export function configureCapBreach(settings: Settings, cost: number, at = now()): { scope: LimitScope; retryAt: number } | null {
+  const c = settings.configure;
+  if (configureCount("day=?", dayKey(at)) >= c.perDay) return { scope: "global", retryAt: nextDay(at) };
+  if (configureNano("day", dayKey(at)) + cost > nano(c.costPerDayUsd)) return { scope: "global", retryAt: nextDay(at) };
+  return null;
+}
+
+function configureBreach(settings: Settings, subject: string, ip: string, cost: number, at: number): { scope: LimitScope; retryAt: number } | null {
+  const shared = insightBreach(settings, cost, at);
+  if (shared) return shared;
+  const own = configureCapBreach(settings, cost, at);
+  if (own) return own;
+  const c = settings.configure;
+  const oldest = (column: "subject" | "ip_key", key: string, since: number) =>
+    (one<{ at: number }>(`SELECT MIN(at) AS at FROM configures WHERE ${column}=? AND at>?`, key, since)?.at ?? since) + HOUR;
+  if (configureCount("subject=? AND at>?", subject, at - HOUR) >= c.perSessionHour) return { scope: "subject", retryAt: oldest("subject", subject, at - HOUR) };
+  if (configureCount("subject=? AND day=?", subject, dayKey(at)) >= c.perSessionDay) return { scope: "subject", retryAt: nextDay(at) };
+  if (ip) {
+    if (configureCount("ip_key=? AND at>?", ip, at - HOUR) >= c.perSessionHour * IP_FACTOR) return { scope: "subject", retryAt: oldest("ip_key", ip, at - HOUR) };
+    if (configureCount("ip_key=? AND at>=?", ip, startOfDay(at)) >= c.perSessionDay * IP_FACTOR) return { scope: "subject", retryAt: nextDay(at) };
+  }
+  return null;
+}
+
+// Checks the limits and records the proposal with its reserved cost, or
+// throws LimitError (and counts the rejection under source 'configure').
+export function reserveConfigure(input: { settings: Settings; subject: string; ip: string; model: ModelId; ceilingNano: number; at?: number }): number {
+  const at = input.at ?? now();
+  const result = transaction(() => {
+    const breach = configureBreach(input.settings, input.subject, input.ip, input.ceilingNano, at);
+    if (breach) {
+      recordRejection("configure", breach.scope, at);
+      return breach;
+    }
+    const r = run(
+      "INSERT INTO configures(at,day,month,subject,ip_key,status,model,reserved_nano,ceiling_nano) VALUES(?,?,?,?,?,'pending',?,?,?)",
+      at,
+      dayKey(at),
+      monthKey(at),
+      input.subject,
+      input.ip,
+      input.model,
+      input.ceilingNano,
+      input.ceilingNano,
+    );
+    return Number(r.lastInsertRowid);
+  });
+  if (typeof result === "number") return result;
+  throw new LimitError(result.scope, result.retryAt);
+}
+
+export type ConfigureOutcome = {
+  status: "ok" | "error";
+  costNano: number;
+  error?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  latencyMs?: number;
+};
+// Replaces a proposal's reservation by its real cost.
+export function settleConfigure(id: number, o: ConfigureOutcome, at = now()) {
+  run(
+    `UPDATE configures SET status=?, error=?, cost_nano=?, reserved_nano=0, input_tokens=?, output_tokens=?, cache_read_tokens=?, cache_write_tokens=?, latency_ms=?, settled_at=?
+     WHERE id=? AND status='pending'`,
+    o.status,
+    (o.error ?? "").slice(0, 40),
+    Math.max(0, Math.round(o.costNano)),
+    o.inputTokens ?? 0,
+    o.outputTokens ?? 0,
+    o.cacheReadTokens ?? 0,
+    o.cacheWriteTokens ?? 0,
+    o.latencyMs ?? null,
+    at,
+    id,
+  );
+}
+
+// The worst case reserved for a pending proposal (0 once settled).
+export const configureReservedNano = (id: number) =>
+  one<{ reserved_nano: number }>("SELECT reserved_nano FROM configures WHERE id=? AND status='pending'", id)?.reserved_nano ?? 0;
+
 export const RETENTION = { subjectDays: 40, statsDays: 400 };
 // Subjects and hashed addresses are kept only as long as the monthly limits need them.
 export function purgeLedger(at = now()) {
   run("UPDATE questions SET subject='', ip_key='' WHERE at<? AND (subject<>'' OR ip_key<>'')", at - RETENTION.subjectDays * DAY);
   run("UPDATE drafts SET subject='' WHERE at<? AND subject<>''", at - RETENTION.subjectDays * DAY);
+  run("UPDATE configures SET subject='', ip_key='' WHERE at<? AND (subject<>'' OR ip_key<>'')", at - RETENTION.subjectDays * DAY);
   const before = dayKey(at - RETENTION.statsDays * DAY);
   run("DELETE FROM questions WHERE day<?", before);
   run("DELETE FROM rejections WHERE day<?", before);
@@ -403,4 +511,5 @@ export function purgeLedger(at = now()) {
   run("DELETE FROM topic_terms WHERE day<?", before);
   run("DELETE FROM insights WHERE day<?", before);
   run("DELETE FROM drafts WHERE day<?", before);
+  run("DELETE FROM configures WHERE day<?", before);
 }

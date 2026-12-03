@@ -173,3 +173,28 @@ export function sanitizeInsightText(input: unknown, max: number): string {
   const space = cut.lastIndexOf(" ");
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/\[[^\]]*(\]\([^)]*)?$/, "").trimEnd()} …`;
 }
+
+// One short plain-text string (a configurator reason or summary): no links
+// at all (a Markdown link keeps its text, a bare address goes), then the
+// answer's rules (no HTML, mentions defused, invisible characters out),
+// then without Markdown emphasis, code or fences, on one line, at most
+// `max` characters (cut at a word, with " …").
+const ANY_LINK = /\[([^\]\n]{0,300})\]\([^)\n]*\)|\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
+export function sanitizePlainText(input: unknown, max: number): string {
+  if (typeof input !== "string") return "";
+  const unlinked = input.slice(0, 4 * max).replace(ANY_LINK, (_, label: string | undefined) => label ?? "");
+  const clean = sanitizeAnswer(unlinked, "en")
+    .replace(ANY_LINK, (_, label: string | undefined) => label ?? "")
+    .replace(/\[link removed\]/gi, "")
+    .replace(/`{3,}[a-z0-9+#.-]*/gi, " ")
+    .replace(/`/g, "")
+    .replace(/\*\*|__|(?<![\w*])\*(?!\s)|(?<!\s)\*(?![\w*])/g, "")
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([.,;:!?])/g, "$1")
+    .trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 2);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()} …`;
+}

@@ -116,7 +116,7 @@ test("summary, usage, topics and the CSV export", async () => {
   recordRejection("discord", "subject", T);
   const s = await body(await get("/api/admin/summary"));
   assert.deepEqual(Object.keys(s).sort(), ["bySource", "errors", "latencyMs", "month", "rejected", "status", "today"]);
-  assert.deepEqual(Object.keys(s.status).sort(), ["budgetReached", "discord", "docs", "warn"]);
+  assert.deepEqual(Object.keys(s.status).sort(), ["budgetReached", "configure", "discord", "docs", "warn"]);
   assert.equal(s.status.warn, true);
   assert.equal(s.month.questions, 4);
   assert.equal(s.month.inputTokens, 3 * (1200 + 900));

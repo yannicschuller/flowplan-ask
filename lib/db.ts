@@ -199,6 +199,40 @@ const MIGRATIONS: string[] = [
    CREATE INDEX drafts_month ON drafts(month);
    CREATE INDEX drafts_day ON drafts(day);
    CREATE INDEX drafts_pending ON drafts(status) WHERE status = 'pending';`,
+  // 5: configurator proposals (lib/configure.ts, POST /api/configure) – the
+  // website's feature configurator asks for a proposal of building blocks
+  // from a free text. A row is the call's entry in the ledger: 'pending'
+  // with the reserved (maximum) cost while the call runs, then the real
+  // cost from the usage. subject is the HMAC of the docs session (as in
+  // questions) and ip_key the daily address HMAC, both emptied after 40
+  // days. Neither the text nor the proposal is ever stored – only counts,
+  // tokens and costs. Rejections are counted in `rejections` with source
+  // 'configure' (kept out of the questions' statistics).
+  `CREATE TABLE configures (
+     id INTEGER PRIMARY KEY,
+     at INTEGER NOT NULL,
+     day TEXT NOT NULL,
+     month TEXT NOT NULL,
+     subject TEXT NOT NULL DEFAULT '',
+     ip_key TEXT NOT NULL DEFAULT '',
+     status TEXT NOT NULL CHECK (status IN ('pending','ok','error')),
+     error TEXT NOT NULL DEFAULT '',
+     model TEXT NOT NULL,
+     reserved_nano INTEGER NOT NULL DEFAULT 0,
+     ceiling_nano INTEGER NOT NULL DEFAULT 0,
+     cost_nano INTEGER NOT NULL DEFAULT 0,
+     input_tokens INTEGER NOT NULL DEFAULT 0,
+     output_tokens INTEGER NOT NULL DEFAULT 0,
+     cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+     cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+     latency_ms INTEGER,
+     settled_at INTEGER
+   );
+   CREATE INDEX configures_subject ON configures(subject, at);
+   CREATE INDEX configures_ip ON configures(ip_key, at);
+   CREATE INDEX configures_month ON configures(month);
+   CREATE INDEX configures_day ON configures(day);
+   CREATE INDEX configures_pending ON configures(status) WHERE status = 'pending';`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

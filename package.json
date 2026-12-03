@@ -20,6 +20,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --disable-warning=ExperimentalWarning --import tsx --test --test-concurrency=1 tests/*.test.ts",
     "test:browser": "playwright test --trace off",
+    "feature-catalog": "tsx scripts/feature-catalog.ts",
     "audit": "npm audit --audit-level=low"
   },
   "dependencies": {

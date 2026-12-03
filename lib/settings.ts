@@ -31,6 +31,20 @@ export type Settings = {
   // (lib/hosted-status.ts): on/off and the two addresses ("" = the default,
   // STATUS_SUMMARY_URL / STATUS_SERVICES_URL or status.flowplan.org's).
   status: { enabled: boolean; summaryUrl: string; servicesUrl: string };
+  // The website configurator (lib/configure.ts, POST /api/configure): on/off,
+  // its own model and max_tokens, and its own caps – proposals per day and
+  // cost per day for everyone together, proposals per session per hour and
+  // per day (the hashed address gets the per-day count × 3).
+  configure: ConfigureSettings;
+};
+export type ConfigureSettings = {
+  enabled: boolean;
+  model: ModelId;
+  maxTokens: number;
+  perDay: number;
+  costPerDayUsd: number;
+  perSessionHour: number;
+  perSessionDay: number;
 };
 export type InsightsInterval = "off" | "daily" | "weekly";
 export const INSIGHTS_INTERVALS: InsightsInterval[] = ["off", "daily", "weekly"];
@@ -53,6 +67,7 @@ export const DEFAULT_SETTINGS: Settings = {
   insights: { interval: "daily", model: DEFAULT_MODEL },
   reports: { enabled: true, maxTokens: 1500, perDay: 5 },
   status: { enabled: true, summaryUrl: "", servicesUrl: "" },
+  configure: { enabled: true, model: DEFAULT_MODEL, maxTokens: 1500, perDay: 200, costPerDayUsd: 0.5, perSessionHour: 5, perSessionDay: 10 },
 };
 
 // Ranges (the same as flowplan-admin's form). Every count and cost limit
@@ -82,6 +97,11 @@ const RANGES: Record<string, Range> = {
   "logging.retentionDays": { min: 1, max: 365, int: true },
   "reports.maxTokens": { min: 500, max: 4000, int: true },
   "reports.perDay": { min: 1, max: 100, int: true },
+  "configure.maxTokens": { min: 500, max: 4000, int: true },
+  "configure.perDay": { min: 1, max: 100_000, int: true },
+  "configure.costPerDayUsd": COST,
+  "configure.perSessionHour": { min: 1, max: 100, int: true },
+  "configure.perSessionDay": { min: 1, max: 1000, int: true },
 };
 // [smaller, larger]: the first must not exceed the second (on the merged result).
 const CHECKS: [string, string][] = [
@@ -92,8 +112,9 @@ const CHECKS: [string, string][] = [
   ["limits.subject.costPerDayUsd", "limits.subject.costPerMonthUsd"],
   ["limits.global.perDay", "limits.global.perMonth"],
   ["limits.global.costPerDayUsd", "limits.global.costPerMonthUsd"],
+  ["configure.perSessionHour", "configure.perSessionDay"],
 ];
-const BOOLEANS = ["enabled.global", "enabled.docs", "enabled.discord", "logging.enabled", "reports.enabled", "status.enabled"];
+const BOOLEANS = ["enabled.global", "enabled.docs", "enabled.discord", "logging.enabled", "reports.enabled", "status.enabled", "configure.enabled"];
 // Addresses: "" (the default) or https (http only on localhost), at most 500 characters.
 const URLS = ["status.summaryUrl", "status.servicesUrl"];
 const ID_LISTS = ["discord.channelIds", "discord.roleIds"];
@@ -149,6 +170,11 @@ export function mergeSettings(base: Settings, input: unknown): Settings {
   if (insightsModel !== undefined) {
     if (!isModel(insightsModel)) errors.push(`insights.model: one of ${Object.keys(MODELS).join(", ")}`);
     else set(out, "insights.model", insightsModel);
+  }
+  const configureModel = get(input, "configure.model");
+  if (configureModel !== undefined) {
+    if (!isModel(configureModel)) errors.push(`configure.model: one of ${Object.keys(MODELS).join(", ")}`);
+    else set(out, "configure.model", configureModel);
   }
   const interval = get(input, "insights.interval");
   if (interval !== undefined) {

@@ -15,7 +15,7 @@ test("health answers with the service name", async () => {
 
 test("status: name, docs and discord, cacheable for a minute, CORS only for allowed origins", async () => {
   const r = await callPublic(req("/api/status", { origin: DOCS_ORIGIN }), () => statusRoute());
-  assert.deepEqual(await body(r), { docs: true, discord: true, name: "Flo" });
+  assert.deepEqual(await body(r), { docs: true, discord: true, configure: true, name: "Flo" });
   assert.equal(r.headers.get("cache-control"), "public, max-age=60");
   assert.equal(r.headers.get("access-control-allow-origin"), DOCS_ORIGIN);
   assert.equal(r.headers.get("access-control-allow-credentials"), null);
@@ -23,13 +23,13 @@ test("status: name, docs and discord, cacheable for a minute, CORS only for allo
   assert.equal(other.headers.get("access-control-allow-origin"), null);
   // Off per source, globally, without a key, without a bot token.
   settings({ enabled: { docs: false } });
-  assert.deepEqual(await body(await call(() => statusRoute())), { docs: false, discord: true, name: "Flo" });
+  assert.deepEqual(await body(await call(() => statusRoute())), { docs: false, discord: true, configure: true, name: "Flo" });
   settings({ enabled: { docs: true, global: false } });
-  assert.deepEqual(await body(await call(() => statusRoute())), { docs: false, discord: false, name: "Flo" });
+  assert.deepEqual(await body(await call(() => statusRoute())), { docs: false, discord: false, configure: false, name: "Flo" });
   settings({ enabled: { global: true } });
   const key = process.env.ANTHROPIC_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
-  assert.deepEqual(await body(await call(() => statusRoute())), { docs: false, discord: false, name: "Flo" });
+  assert.deepEqual(await body(await call(() => statusRoute())), { docs: false, discord: false, configure: false, name: "Flo" });
   process.env.ANTHROPIC_API_KEY = key;
   const bot = process.env.ASK_BOT_TOKEN;
   process.env.ASK_BOT_TOKEN = "too-short";
@@ -37,7 +37,7 @@ test("status: name, docs and discord, cacheable for a minute, CORS only for allo
   process.env.ASK_BOT_TOKEN = bot;
   // The budget at 0 stops everything.
   settings({ monthlyBudgetUsd: 0 });
-  assert.deepEqual(await body(await call(() => statusRoute())), { docs: false, discord: false, name: "Flo" });
+  assert.deepEqual(await body(await call(() => statusRoute())), { docs: false, discord: false, configure: false, name: "Flo" });
   settings({ monthlyBudgetUsd: 20 });
 });
 

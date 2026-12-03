@@ -17,7 +17,7 @@ import { topics } from "./topics";
 import { purgeLog, readLog } from "./qalog";
 import { listInsights, markInsightHandled, purgeInsights, readInsight, runInsights } from "./insights";
 import { MAX_HANDLED_TOPICS, addHandledTopic, editHandledTopic, listHandledTopics, removeHandledTopic } from "./handled-topics";
-import { draftsNano, insightsNano } from "./limits";
+import { configureCapBreach, configureNano, draftsNano, insightsNano } from "./limits";
 import type { Source } from "./limits";
 
 export function requireAdmin(request: Request) {
@@ -56,22 +56,37 @@ export function adminSummary(at = now()) {
   // So do the report drafts (lib/draft.ts).
   const draftsMonth = draftsNano("month", month);
   const drafts = one<{ n: number; ok: number }>("SELECT COUNT(*) AS n, COALESCE(SUM(status='ok'),0) AS ok FROM drafts WHERE month=?", month) ?? { n: 0, ok: 0 };
+  // And the configurator proposals (lib/configure.ts).
+  const configureMonth = configureNano("month", month);
+  const configures = one<{ n: number; ok: number }>("SELECT COUNT(*) AS n, COALESCE(SUM(status='ok'),0) AS ok FROM configures WHERE month=?", month) ?? { n: 0, ok: 0 };
+  const configureRejected = one<{ n: number }>("SELECT COALESCE(SUM(count),0) AS n FROM rejections WHERE substr(day,1,7)=? AND source='configure'", month)?.n ?? 0;
+  const spentMonth = m.nano + insightsMonth + draftsMonth + configureMonth;
   const budgetUsd = settings.monthlyBudgetUsd;
   const rejected = { subject: 0, global: 0, budget: 0, off: 0 };
-  for (const r of all<{ scope: keyof typeof rejected; n: number }>("SELECT scope, SUM(count) AS n FROM rejections WHERE substr(day,1,7)=? GROUP BY scope", month))
+  for (const r of all<{ scope: keyof typeof rejected; n: number }>("SELECT scope, SUM(count) AS n FROM rejections WHERE substr(day,1,7)=? AND source IN ('docs','discord') GROUP BY scope", month))
     rejected[r.scope] = r.n;
   const ms = latencies("month=?", month);
   return {
-    status: { docs: state.docs, discord: state.discord, budgetReached: state.budgetReached, warn: state.warn },
+    status: {
+      docs: state.docs,
+      discord: state.discord,
+      configure: settings.enabled.global && settings.configure.enabled && config.anthropicConfigured() && !state.budgetReached && !configureCapBreach(settings, 0, at),
+      budgetReached: state.budgetReached,
+      warn: state.warn,
+    },
     month: {
       ...totals(m),
-      costUsd: usd(m.nano + insightsMonth + draftsMonth),
+      costUsd: usd(spentMonth),
       insightsCostUsd: usd(insightsMonth),
       drafts: drafts.n,
       draftsOk: drafts.ok,
       draftsCostUsd: usd(draftsMonth),
+      configures: configures.n,
+      configuresOk: configures.ok,
+      configureCostUsd: usd(configureMonth),
+      configureRejected,
       budgetUsd,
-      percent: budgetUsd > 0 ? Math.round((usd(m.nano + insightsMonth + draftsMonth) / budgetUsd) * 1000) / 10 : 100,
+      percent: budgetUsd > 0 ? Math.round((usd(spentMonth) / budgetUsd) * 1000) / 10 : 100,
     },
     today: totals(agg("day=?", dayKey(at))),
     bySource: {
@@ -115,7 +130,7 @@ type Day = {
 // Per day and source, oldest first; days with only rejections included.
 export function usageDays(from: string, to: string): Day[] {
   const rows = all<Agg & { day: string; source: Source }>(`SELECT day, source, ${AGG} FROM questions WHERE day>=? AND day<=? GROUP BY day, source`, from, to);
-  const rej = all<{ day: string; source: Source; n: number }>("SELECT day, source, SUM(count) AS n FROM rejections WHERE day>=? AND day<=? GROUP BY day, source", from, to);
+  const rej = all<{ day: string; source: Source; n: number }>("SELECT day, source, SUM(count) AS n FROM rejections WHERE day>=? AND day<=? AND source IN ('docs','discord') GROUP BY day, source", from, to);
   const lat = all<{ day: string; source: Source; ms: number }>(
     "SELECT day, source, latency_ms AS ms FROM questions WHERE day>=? AND day<=? AND status<>'error' AND latency_ms IS NOT NULL ORDER BY latency_ms",
     from,

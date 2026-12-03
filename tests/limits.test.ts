@@ -125,7 +125,7 @@ test("global limits per day and per month, in questions and in cost", async () =
   await ask(newSubject());
   await ask(newSubject());
   await expectLimit(await ask(newSubject()), "global", nextDay(at));
-  assert.deepEqual(await body(await statusRoute()), { docs: false, discord: false, name: "Flo" });
+  assert.deepEqual(await body(await statusRoute()), { docs: false, discord: false, configure: true, name: "Flo" });
   at = nextDay(at) + 1;
   assert.equal((await ask(newSubject())).status, 200);
 
@@ -162,7 +162,7 @@ test("the monthly budget: never overspent, a warning at the threshold, back next
   assert.ok(ok >= 1 && ok < 50, String(ok));
   assert.equal(serviceState().warn, true);
   assert.equal(serviceState().budgetReached, true);
-  assert.deepEqual(await body(await statusRoute()), { docs: false, discord: false, name: "Flo" });
+  assert.deepEqual(await body(await statusRoute()), { docs: false, discord: false, configure: false, name: "Flo" });
   // Next month: back by itself.
   at = nextMonth(at) + 1000;
   assert.equal(serviceState().budgetReached, false);

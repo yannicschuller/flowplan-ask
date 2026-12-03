@@ -35,6 +35,8 @@ const origins = (value: string) =>
     .filter(Boolean);
 
 export const DEFAULT_DOCS_URL = "https://docs.flowplan.org";
+// The website with the feature configurator (flowplan#840).
+export const DEFAULT_WEBSITE_URL = "https://flowplan.org";
 // The Flowplan Discord invite: the only Discord link an answer may keep.
 export const DISCORD_INVITE = "https://discord.gg/bCEdB6MPrR";
 // The status page of Flowplan's hosted services and its data (README "Status
@@ -83,6 +85,15 @@ export const config = {
     const list = origins(text("ASK_ALLOWED_ORIGINS"));
     return new Set(list.length ? list : [DEFAULT_DOCS_URL]);
   },
+  // Origins that may call POST /api/configure from a browser (the website's
+  // feature configurator); they may also get a session (POST /api/session)
+  // and read GET /api/status – never ask questions (/api/ask).
+  configureOrigins: () => {
+    const list = origins(text("ASK_CONFIGURE_ORIGINS"));
+    return new Set(list.length ? list : [DEFAULT_WEBSITE_URL]);
+  },
+  // Every origin of the public API (CORS headers, sessions, preflights).
+  publicOrigins: () => new Set([...config.allowedOrigins(), ...config.configureOrigins()]),
   // Bearer token of the admin API (flowplan-admin); unset = API off (404).
   adminToken: () => token("ASK_ADMIN_TOKEN"),
   // Bearer token of the Discord bot; unset = no Discord questions. Never the

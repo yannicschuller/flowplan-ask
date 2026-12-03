@@ -23,6 +23,7 @@ import { forgetHostedStatus } from "../lib/hosted-status";
 
 export const BASE = "http://localhost:3000";
 export const DOCS_ORIGIN = "https://docs.flowplan.org";
+export const WEBSITE_ORIGIN = "https://flowplan.org";
 export const ADMIN_TOKEN = `admin-${randomBytes(18).toString("hex")}`;
 export const BOT_TOKEN = `bot-${randomBytes(18).toString("hex")}`;
 export const API_KEY = `sk-ant-test-${randomBytes(12).toString("hex")}`;
@@ -38,6 +39,7 @@ export async function setup() {
   process.env.ASK_URL = BASE;
   process.env.DOCS_URL = docs.base;
   process.env.ASK_ALLOWED_ORIGINS = DOCS_ORIGIN;
+  process.env.ASK_CONFIGURE_ORIGINS = WEBSITE_ORIGIN;
   process.env.ASK_ADMIN_TOKEN = ADMIN_TOKEN;
   process.env.ASK_BOT_TOKEN = BOT_TOKEN;
   process.env.ANTHROPIC_API_KEY = API_KEY;
@@ -83,10 +85,10 @@ export const callPublic = (request: Request, fn: () => Promise<Response> | Respo
 export function solve(challenge: string, difficulty: number) {
   for (let nonce = 0; ; nonce++) if (leadingZeroBits(powHash(challenge, String(nonce))) >= difficulty) return nonce;
 }
-export async function newSession(ip = "203.0.113.7") {
-  const first = await body(await call(() => sessionRoute(req("/api/session", { json: {}, origin: DOCS_ORIGIN, ip }))));
+export async function newSession(ip = "203.0.113.7", origin = DOCS_ORIGIN) {
+  const first = await body(await call(() => sessionRoute(req("/api/session", { json: {}, origin, ip }))));
   const nonce = solve(first.challenge, first.difficulty);
-  const second = await body(await call(() => sessionRoute(req("/api/session", { json: { challenge: first.challenge, nonce }, origin: DOCS_ORIGIN, ip }))));
+  const second = await body(await call(() => sessionRoute(req("/api/session", { json: { challenge: first.challenge, nonce }, origin, ip }))));
   return second.sessionToken as string;
 }
 

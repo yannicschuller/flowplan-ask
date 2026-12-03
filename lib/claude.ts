@@ -1,15 +1,18 @@
 // The one call to the Claude API per question: no tools, no MCP, no web
-// access. Two separate paths have their own call below, each with its own
+// access. Three separate paths have their own call below, each with its own
 // fixed system prompt and its own budget reservation: the insight summary
 // (lib/insights.ts – not a question, made on a schedule or by an admin) and
 // the report draft (lib/draft.ts – one per bug report or feature request a
-// person on Discord asks Flo to draft). The client reads ANTHROPIC_API_KEY itself (new Anthropic()); the
+// person on Discord asks Flo to draft) and the configurator proposal
+// (lib/configure.ts – one per free text on the website's feature
+// configurator). The client reads ANTHROPIC_API_KEY itself (new Anthropic()); the
 // key is never logged and never part of an answer. Tests hand in a client
 // with a baseURL pointing to a local mock (useAnthropic()).
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "./prompt";
 import { INSIGHTS_SCHEMA, INSIGHTS_SYSTEM_PROMPT } from "./prompt-insights";
 import { DRAFT_SCHEMAS, DRAFT_SYSTEM_PROMPT } from "./prompt-draft";
+import { CONFIGURE_SCHEMA, CONFIGURE_SYSTEM_PROMPT } from "./prompt-configure";
 import type { DraftKind } from "./limits";
 import type { ModelId } from "./models";
 
@@ -65,6 +68,20 @@ export async function draftClaude(input: { model: ModelId; maxTokens: number; ki
     system: [{ type: "text", text: DRAFT_SYSTEM_PROMPT }],
     messages: [{ role: "user", content: [{ type: "text", text: input.user }] }],
     output_config: { effort: "low", format: { type: "json_schema", schema: DRAFT_SCHEMAS[input.kind] as unknown as Record<string, unknown> } },
+  });
+  return answerOf(response);
+}
+
+// The configurator proposal: one call per proposal, no tools, no MCP, no web
+// access, no metadata; a structured (JSON) answer. The system prompt is
+// fixed and cached like a question's (the same for every proposal).
+export async function configureClaude(input: { model: ModelId; maxTokens: number; user: string }): Promise<ClaudeAnswer> {
+  const response = await anthropic().messages.create({
+    model: input.model,
+    max_tokens: input.maxTokens,
+    system: [{ type: "text", text: CONFIGURE_SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content: [{ type: "text", text: input.user }] }],
+    output_config: { effort: "low", format: { type: "json_schema", schema: CONFIGURE_SCHEMA as unknown as Record<string, unknown> } },
   });
   return answerOf(response);
 }

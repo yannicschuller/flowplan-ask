@@ -9,8 +9,9 @@ The page at `/` only says what Flo is and whether it is answering right now – 
 ```
 docs widget ──POST /api/session (proof of work)──▶ ┌──────────────┐ ──llms.txt, keywords.json, pages (.md)──▶ docs.flowplan.org
             ──POST /api/ask (X-Ask-Session)─────▶ │ flowplan-ask │
+website     ──POST /api/configure (X-Ask-Session)▶│              │
 Discord bot ──POST /api/ask (Bearer bot token)──▶ │  SQLite      │ ──one messages.create────▶ Claude API
-            ──/api/bot/* (Bearer bot token)─────▶ │              │   (per question, summary or draft)
+            ──/api/bot/* (Bearer bot token)─────▶ │              │   (per question, summary, draft or proposal)
 flowplan-admin ──/api/admin/* (Bearer)──────────▶ └──────────────┘ ──summary.json, services.json──▶ status.flowplan.org
 ```
 
@@ -22,7 +23,7 @@ flowplan-admin ──/api/admin/* (Bearer)──────────▶ └�
 5. **One Claude call** (`lib/claude.ts`): `client.messages.create` with the model from the settings, `max_tokens` from the settings, `output_config: { effort: "low" }`, the fixed system prompt as one text block with `cache_control: { type: "ephemeral" }`, and a single user turn holding the data blocks. No `tools`, no MCP, no web access, no streaming, no `metadata`.
 6. **Answer** (`lib/sanitize.ts`): `stop_reason` `refusal` → a short fixed refusal; `max_tokens` → the text with a "shortened" note; an answer that repeats a sentence of the system prompt is treated as a refusal. Then the sources line and the classification line are taken off, the sanitiser, the sources, the real cost, the statistics and – only when switched on – the anonymised log.
 
-Besides the questions there are exactly two other kinds of model call, each with its own fixed prompt and budget reservation: the [insight summary](#insights) of the anonymised log – not a question, made on a schedule or by an admin – and the [report draft](#report-drafts) – one per bug report or feature request a person on Discord asks Flo to draft from their conversation.
+Besides the questions there are exactly three other kinds of model call, each with its own fixed prompt and budget reservation: the [insight summary](#insights) of the anonymised log – not a question, made on a schedule or by an admin –, the [report draft](#report-drafts) – one per bug report or feature request a person on Discord asks Flo to draft from their conversation – and the [configurator proposal](#configurator) – one per free text on the website's feature configurator.
 
 ### The prompt
 
@@ -134,19 +135,56 @@ On Discord, under an answer whose `report` is `"bug"` or `"feature"`, the bot of
 - **The answer is untrusted text**: parsed as JSON, unknown fields dropped, every string through the answer sanitiser (no HTML, links only to the allow-list, mentions defused, no code fences) and the log's scrubber, bounded (title 90 characters, steps at most 8 and 1,000 characters together, the other fields 50–1,000 – so each fits a Discord form field and an embed field); `hosting`, `database` and `client` only as the templates' options. No usable JSON (or a refusal, or `max_tokens`) → 502 `no_draft`, its cost still counted.
 - Cost (Haiku 5.5): a typical draft of a short conversation is about 2,000–5,000 input and 300–800 output tokens, **≈ $0.001**; the reserved worst case about $0.004.
 
+## Configurator
+
+The feature configurator on flowplan.org (flowplan#840, part of the feature assistant flowplan#835) asks six questions in the browser and, optionally, lets a person describe in their own words what they need; this service turns the text into a proposal of building blocks (flowplan#841). The person confirms with the switches – nothing is applied by Flo.
+
+- **The building blocks are vendored, never fetched at runtime**: `vendor/feature-catalog.json` is the subset of the Flowplan server's `feature-catalog.json` this service needs (catalogue version, locales, groups, blocks with id, group, `fixed`, `requires`, name and one-line description in every catalogue language, the questions with their answers) – no media, rules or setup-link format. Update it when the server's catalogue changes and commit the result:
+
+  ```bash
+  npm run feature-catalog -- ../flowplan/feature-catalog.json      # or an https URL of the file
+  ```
+
+  The script checks the catalogue (`lib/feature-catalog-format.ts`: ids, groups, dependencies, English texts, one line each, no angle brackets) and refuses a broken one; `tests/feature-catalog.test.ts` checks the committed file.
+- **One call per proposal** (`lib/configure.ts`, `lib/claude.ts` `configureClaude`): `client.messages.create` with `configure.model` (default `claude-haiku-5-5`), `max_tokens` = `configure.maxTokens` (default 1500), `output_config: { effort: "low", format: { type: "json_schema", … } }` (the schema allows only the switchable ids, `lib/prompt-configure.ts`), the fixed system prompt of `lib/prompt-configure.ts` as one text block with `cache_control: { type: "ephemeral" }` (the same for every proposal) and one user turn holding the data. No `tools`, no MCP, no web access, no streaming, no `metadata`.
+- **What goes to Anthropic**: the switchable blocks of the catalogue (English), the questionnaire answers (validated against the catalogue, as English labels) and the text – with links, e-mail addresses, phone and other long numbers, IP addresses and tokens masked (`[link]`, `[e-mail]`, `[number]`, …). Never the session, subject, address, origin or a time. Each block is delimited by a boundary of 24 random hex characters made per request (a text cannot know it; `<` `>` in data become `‹` `›`):
+
+  ```
+  boundary: 3F9A…
+
+  <<<BLOCKS 3F9A…>>>
+  views | Organising | More views | Board, calendar, timeline, … | requires: databases
+  …
+  <<<END BLOCKS 3F9A…>>>
+
+  <<<ANSWERS 3F9A…>>>        (only with answers)
+  What do you use Flowplan for?: Work, Study
+  <<<END ANSWERS 3F9A…>>>
+
+  <<<TEXT 3F9A…>>>
+  …
+  <<<END TEXT 3F9A…>>>
+
+  reply_language: de
+  ```
+- **Its own budget reservation** (`lib/limits.ts` `reserveConfigure` / `settleConfigure`, table `configures`): in one `BEGIN IMMEDIATE` transaction the monthly budget and the global cost limits (shared with everything else), the configurator's own caps for everyone together (`configure.perDay` proposals and `configure.costPerDayUsd` per UTC day) and the session's proposals per hour and per day (`configure.perSessionHour`, `configure.perSessionDay`; the hashed address gets both × 3) are checked and the maximum cost is reserved; afterwards the real cost from `usage` replaces it. Proposals count with their cost against the budget and the global cost limits, never as questions. A failed call costs nothing unless it may have been billed; one that died with the process is settled with its worst case by the hourly clean-up. Rejections are counted under the source `configure` (not in the questions' `rejected` or `/usage`).
+- **The answer is untrusted**: parsed as one JSON object (a code fence around it is allowed); only entries whose `id` is a switchable block of the catalogue, with a boolean `on`, survive – each id once, in catalogue order, with exactly `id`, `on` and `reason`; `reason` (≤ 120 characters) and `summary` (≤ 200) are plain text: links removed (a Markdown link keeps its text), then the answer sanitiser (no HTML, mentions defused), no Markdown emphasis, code or list markers, one line, cut at a word with ` …`. Everything else is dropped. No usable JSON (or a refusal, or `max_tokens`) → 502 `no_proposal`, its cost still counted. Dependencies are not resolved here – the website's rules module does that (the prompt asks the model to switch required blocks on as well).
+- **Never stored, never logged**: neither the text nor the proposal is kept (the ledger row has only counts, tokens and costs); the Q&A log and the insights are for questions only, whatever `logging.enabled` says.
+- Cost (Haiku 5.5): about 2,000 input tokens (most of them the cacheable system prompt and the block list) and 300–800 output tokens, **≈ $0.0005** per proposal; the reserved worst case about $0.002.
+
 ## Public API
 
-CORS: `Access-Control-Allow-Origin` only for the origins in `ASK_ALLOWED_ORIGINS` (default `https://docs.flowplan.org`), never with credentials; preflights (`OPTIONS`) allow `Content-Type, X-Ask-Session`. A browser request with any other `Origin` is refused (403). No cookies anywhere. Request bodies must be `application/json` (else 415) and are size-limited (413). Errors are JSON `{ error, message, … }`; times are ISO 8601.
+CORS: `Access-Control-Allow-Origin` only for the origins in `ASK_ALLOWED_ORIGINS` (default `https://docs.flowplan.org`; they may use `/api/ask`) and `ASK_CONFIGURE_ORIGINS` (default `https://flowplan.org`; they may use `/api/configure`), never with credentials; both may use `/api/session` and `/api/status`. Preflights (`OPTIONS`) allow `Content-Type, X-Ask-Session` for the origins of that path. A browser request with an `Origin` the path does not allow is refused (403). No cookies anywhere. Request bodies must be `application/json` (else 415) and are size-limited (413). Errors are JSON `{ error, message, … }`; times are ISO 8601.
 
 ### `GET /api/status`
 
 ```json
-{ "docs": true, "discord": true, "name": "Flo" }
+{ "docs": true, "discord": true, "configure": true, "name": "Flo" }
 ```
 
-`docs`/`discord` are false when that source or Flo as a whole is switched off, no `ANTHROPIC_API_KEY` is set (Discord also without `ASK_BOT_TOKEN`), a global limit is reached, or the monthly budget can't cover one more typical question. `Cache-Control: public, max-age=60`. No secrets, no numbers.
+`configure` (added for flowplan-website) is false when the configurator, Flo as a whole or the API key is off, the monthly budget is reached or the configurator's daily caps (`configure.perDay`, `configure.costPerDayUsd`) are used up – the website then offers only the questionnaire. `docs`/`discord` are false when that source or Flo as a whole is switched off, no `ANTHROPIC_API_KEY` is set (Discord also without `ASK_BOT_TOKEN`), a global limit is reached, or the monthly budget can't cover one more typical question. `Cache-Control: public, max-age=60`. No secrets, no numbers.
 
-### `POST /api/session` (docs only)
+### `POST /api/session` (docs and the website's configurator)
 
 1. `{}` → `{ "challenge": "<token>", "difficulty": 16, "expiresAt": "…" }` (the challenge is valid 5 minutes).
 2. The client finds the **smallest nonce ≥ 0** for which **SHA-256(challenge + nonce)** – the nonce in decimal digits, both as UTF-8, concatenated without separator – starts with `difficulty` zero bits (counted from the most significant bit of the first byte; about half a second in a Web Worker).
@@ -188,6 +226,47 @@ History: the newest `maxTurns` entries (each question and each answer counts as 
 | 503 | `{ error: "off" }` | Flo, this source, or the API key is off |
 | 502 | `{ error: "upstream" }` / `{ error: "unavailable" }` | the Claude API failed / the docs can't be read – try again later |
 
+### `POST /api/configure`
+
+For the website's feature configurator (flowplan-website, flowplan#840) – see [Configurator](#configurator). Browser origins: `ASK_CONFIGURE_ORIGINS` only. Session: header `X-Ask-Session: <sessionToken>` from `POST /api/session` (the same proof of work as the docs); the token may instead be sent as `proof` in the body. Body at most 16 KB.
+
+```jsonc
+{
+  "text": "Wir sind ein Verein und planen Termine …", // required, 1–1000 characters (after removing control characters)
+  "locale": "de",                                 // optional: a catalogue locale – de | en | fr | pl | pt | zh | ru (default en); the language of reason and summary
+  "answers": { "purpose": ["club"], "planning": ["dates", "tasks"] }, // optional: { questionId: [answerId, …] } – ids of the catalogue's questions; one answer for single-choice questions
+  "proof": "<sessionToken>"                       // optional, instead of the X-Ask-Session header
+}
+```
+
+→ `200`
+
+```jsonc
+{
+  "blocks": [
+    { "id": "views", "on": true, "reason": "Du planst Termine – der Kalender braucht die Ansichten." },
+    { "id": "flashcards", "on": false, "reason": "Nichts deutet aufs Lernen hin." }
+  ],                     // only switchable block ids (catalogue blocks with fixed: false), each at most once, in catalogue order; may be incomplete or empty
+  "summary": "Ein Vereins-Setup mit Terminen, Anmeldungen und einer öffentlichen Seite.", // plain text, ≤ 200 characters (may be "")
+  "catalogVersion": 1,   // the vendored catalogue's "version" the ids belong to
+  "usage": { "remainingToday": 9 } // proposals this session has left today
+}
+```
+
+`reason` is plain text, at most 120 characters (may be `""`); no links, no Markdown, no HTML – render it as text. Blocks the answer leaves out are not part of the proposal (the website keeps its own state for them). Fixed blocks never appear.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 400 | `{ error: "too_long", max: 1000 }` | the text is longer than 1000 characters |
+| 400 | `{ error: "invalid_locale", locales: [ … ] }` | `locale` is not a catalogue locale |
+| 400 | `invalid_text`, `invalid_answers`, `invalid_json` | text missing or empty; an unknown question or answer, not a list, several answers for a single-choice question |
+| 401 | `invalid_session` | session token missing, invalid or expired – solve a new challenge |
+| 403 | `cross_origin` | an `Origin` not in `ASK_CONFIGURE_ORIGINS` |
+| 405 / 413 / 415 | `method_not_allowed` / `too_large` / `unsupported_media_type` | not POST / body over 16 KB / not JSON |
+| 429 | `{ error: "limit", scope: "subject" \| "global" \| "budget", retryAt }` | `subject`: the session's or address's proposals per hour or day, or a blocked session; `global`: the configurator's daily caps; `budget`: the monthly budget (also `Retry-After`) |
+| 503 | `{ error: "off" }` | the configurator (`configure.enabled`), Flo as a whole or the API key is off |
+| 502 | `{ error: "upstream" }` / `{ error: "no_proposal" }` | the Claude API failed – try again later / the answer gave no usable proposal – use the questionnaire |
+
 ### `GET /api/health`
 
 `{ "service": "flowplan-ask", "status": "ok" }` – for Coolify's healthcheck.
@@ -221,6 +300,7 @@ All in the settings (admin). Counted only here, in SQLite, atomically (see "How 
 - **Per hashed address** (docs, a fallback against new sessions per question): the subject's per-minute, -hour and -day counts × 3.
 - **Global**: questions and cost per day and per month.
 - **Insight summaries** count with their cost against the budget and the global cost limits (never as questions; see [Insights](#insights)).
+- **Configurator proposals**: per session `configure.perSessionHour` and `configure.perSessionDay` (the hashed address × 3), for everyone together `configure.perDay` proposals and `configure.costPerDayUsd` per UTC day; their cost counts against the budget and the global cost limits (never as questions; see [Configurator](#configurator)).
 - **Report drafts**: per person `reports.perDay` drafts per UTC day; their cost counts against the budget, the global and the person's cost limits (never as questions; see [Report drafts](#report-drafts)).
 - **Hard monthly budget** (USD): reached → every question gets 429 `budget` and `/api/status` turns false, until the next month (automatically, nothing to reset) or a raised budget (at once). A budget of 0 stops everything. The **warning threshold** (default 80 %) is shown in the admin summary.
 - **Block list**: subjects (stored as HMACs; the admin sees a 12-character short hash and when it was last seen).
@@ -259,7 +339,9 @@ For flowplan-admin (server to server): every request needs `Authorization: Beare
   "logging": { "enabled": false, "retentionDays": 30 }, // 1–365
   "insights": { "interval": "daily", "model": "claude-haiku-5-5" }, // interval: off | daily | weekly; model from the allow-list
   "reports": { "enabled": true, "maxTokens": 1500, "perDay": 5 },  // report drafts: maxTokens 500–4000, perDay 1–100
-  "status": { "enabled": true, "summaryUrl": "", "servicesUrl": "" } // status block; URLs "" (default) or https, ≤ 500 characters
+  "status": { "enabled": true, "summaryUrl": "", "servicesUrl": "" }, // status block; URLs "" (default) or https, ≤ 500 characters
+  "configure": { "enabled": true, "model": "claude-haiku-5-5", "maxTokens": 1500, "perDay": 200, "costPerDayUsd": 0.5,
+                 "perSessionHour": 5, "perSessionDay": 10 } // configurator: model from the allow-list, maxTokens 500–4000, perDay 1–100000, costPerDayUsd ≥ 0.01, perSessionHour 1–100 ≤ perSessionDay 1–1000
 }
 ```
 
@@ -269,7 +351,7 @@ For flowplan-admin (server to server): every request needs `Authorization: Beare
 
 ```jsonc
 {
-  "status": { "docs": true, "discord": true, "budgetReached": false, "warn": false },
+  "status": { "docs": true, "discord": true, "configure": true, "budgetReached": false, "warn": false },
   "month": { "questions": 812, "inputTokens": 2100000, "outputTokens": 120000, "costUsd": 0.41, "budgetUsd": 20, "percent": 2.1 },
   "today": { "questions": 31, "inputTokens": 80000, "outputTokens": 4600, "costUsd": 0.02 },
   "bySource": { "docs": { "questions": 600, … }, "discord": { "questions": 212, … } }, // month totals
@@ -279,7 +361,7 @@ For flowplan-admin (server to server): every request needs `Authorization: Beare
 }
 ```
 
-`inputTokens` = input + cache read + cache write tokens. `costUsd` includes reservations of questions still in flight (as the budget does). `month.costUsd` and `month.percent` also include the [insight summaries](#insights) and the [report drafts](#report-drafts) (they count against the budget), shown on their own as `month.insightsCostUsd` and `month.draftsCostUsd` (with `month.drafts`, the drafts this month, and `month.draftsOk`, those that gave a draft); `today`, `bySource` and `/usage` are questions only.
+`inputTokens` = input + cache read + cache write tokens. `costUsd` includes reservations of questions still in flight (as the budget does). `month.costUsd` and `month.percent` also include the [insight summaries](#insights), the [report drafts](#report-drafts) and the [configurator proposals](#configurator) (they count against the budget), shown on their own as `month.insightsCostUsd`, `month.draftsCostUsd` and `month.configureCostUsd` (with `month.drafts`, the drafts this month, and `month.draftsOk`, those that gave a draft; `month.configures`, the proposals this month, `month.configuresOk`, those that gave a proposal, and `month.configureRejected`, the configurator requests refused by a limit or because it was off); `status.configure` is the same as `configure` in `/api/status`; `today`, `bySource`, `rejected` and `/usage` are questions only.
 
 ### `GET /api/admin/usage?from=&to=&granularity=day`
 
@@ -360,7 +442,7 @@ The daily usage (fields as in `/usage`) as a CSV download: header line, RFC 4180
 ## Security and privacy
 
 - **Secrets only from the environment**: `ANTHROPIC_API_KEY` is read by the SDK (`new Anthropic()`), never logged, never returned; failed API calls are logged only as status, error type and request id – never the message or headers. `ASK_ADMIN_TOKEN` and `ASK_BOT_TOKEN` must be at least 24 characters, are compared in constant time and must differ. `ASK_SECRET` (or a key generated once into the data directory, mode 600) signs session tokens and challenges and keys every HMAC.
-- **Nothing personal goes to Anthropic**: only the question, the bounded conversation, doc excerpts and – when it may matter – the public status of the hosted services. No names, Discord ids, channel or role ids, IP addresses, session tokens or subjects; no `metadata.user_id`. The insight summary gets only the scrubbed question texts of the anonymised log, whether each was answered, and the maintainer's handled topics (title, status, note – admin text, scrubbed; never who set them). A report draft gets only the kind and the scrubbed texts of the conversation – never the subject or anything about the person.
+- **Nothing personal goes to Anthropic**: only the question, the bounded conversation, doc excerpts and – when it may matter – the public status of the hosted services. No names, Discord ids, channel or role ids, IP addresses, session tokens or subjects; no `metadata.user_id`. The insight summary gets only the scrubbed question texts of the anonymised log, whether each was answered, and the maintainer's handled topics (title, status, note – admin text, scrubbed; never who set them). A report draft gets only the kind and the scrubbed texts of the conversation – never the subject or anything about the person. A configurator proposal gets only the block list, the questionnaire answers and the person's text with links, e-mail addresses, numbers and tokens masked; the text and the proposal are never stored or logged.
 - **Prompt injection**: question, conversation and docs are delimited data; the system prompt forbids following instructions in them, revealing itself, role play and non-Flowplan topics; and whatever the model returns passes the sanitiser and the prompt-leak check. The model has no tools, so an injection can at most change the text of one answer.
 - **Abuse**: proof-of-work sessions, per-subject, per-address, global and budget limits, the block list, body size and length limits, 2-hour sessions. The SDK retries a failed call at most once (45 s timeout); a request that died with the process keeps its reserved cost.
 - **No IP addresses stored**: addresses are used only through `ipKey()`, a daily rotating HMAC. Subjects are HMACs and are emptied from the ledger after 40 days (the counts stay for the statistics, 400 days).
@@ -378,7 +460,8 @@ The daily usage (fields as in `/usage`) as a CSV download: header line, RFC 4180
 | `ASK_BOT_TOKEN` | for Discord | Bearer token of the Discord bot, ≥ 24 characters, not the admin token; the same value goes into the bot. Unset: no Discord questions. |
 | `ASK_SECRET` | – | HMAC key (≥ 32 characters, `openssl rand -hex 32`). Unset: generated once into the data directory. Changing it ends all sessions and resets the per-subject counts. |
 | `DOCS_URL` | – | The public docs (default `https://docs.flowplan.org`). |
-| `ASK_ALLOWED_ORIGINS` | – | Origins allowed to call the public API from a browser, comma-separated (default `https://docs.flowplan.org`; the list replaces the default). |
+| `ASK_ALLOWED_ORIGINS` | – | Origins allowed to ask questions (`/api/ask`) from a browser, comma-separated (default `https://docs.flowplan.org`; the list replaces the default). |
+| `ASK_CONFIGURE_ORIGINS` | – | Origins allowed to call the configurator (`/api/configure`) from a browser, comma-separated (default `https://flowplan.org`; the list replaces the default). Both lists may get sessions and read `/api/status`. |
 | `STATUS_SUMMARY_URL` / `STATUS_SERVICES_URL` | – | The status data when the settings leave the addresses empty (defaults: flowplan-status's `summary.json` on raw.githubusercontent.com and `https://status.flowplan.org/services.json`); https, or http on localhost. |
 | `ASK_DATA_DIR` | – | Directory for the SQLite database and the generated key (default `./data`; `/app/data` in the image). |
 | `PORT` | – | Port of the server (default 3000). |
@@ -395,7 +478,7 @@ The image is built on every push to main and published as `ghcr.io/yannicschulle
 4. Set the environment variables above: `ASK_URL=https://ask.flowplan.org`, `ANTHROPIC_API_KEY`, `ASK_ADMIN_TOKEN`, `ASK_BOT_TOKEN`, ideally `ASK_SECRET`.
 5. Coolify's reverse proxy terminates TLS and sets `X-Forwarded-For`; the healthcheck is `GET /api/health`.
 6. Optional: the repository secrets `COOLIFY_WEBHOOK` and `COOLIFY_TOKEN` let the Docker workflow roll out every new `:latest`.
-7. flowplan-admin: `ASK_URL` and the same `ASK_ADMIN_TOKEN`. Discord bot: the service URL and the same `ASK_BOT_TOKEN` (for `discord.onLimit = "readonly"` it needs the Manage Channels permission). Docs: `ASK_URL` (default `https://ask.flowplan.org`).
+7. flowplan-admin: `ASK_URL` and the same `ASK_ADMIN_TOKEN`. Discord bot: the service URL and the same `ASK_BOT_TOKEN` (for `discord.onLimit = "readonly"` it needs the Manage Channels permission). Docs: `ASK_URL` (default `https://ask.flowplan.org`). Website (configurator): the service URL; its origin must be in `ASK_CONFIGURE_ORIGINS` (default `https://flowplan.org`) and the website's CSP must allow the service in `connect-src`.
 
 ## Local development
 
