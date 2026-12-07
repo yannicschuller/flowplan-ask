@@ -271,8 +271,9 @@ form.inline {
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
 }
+/* Header and footer share the content column (main is 880px wide). */
 .bar {
-  max-width: 1160px;
+  max-width: 880px;
   margin: 0 auto;
   padding: 10px 24px;
   display: flex;
@@ -329,7 +330,7 @@ form.inline {
 .header-lang {
   display: inline-flex;
   align-items: center;
-  margin-left: 4px;
+  margin-left: auto;
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: 9px;
@@ -359,12 +360,19 @@ form.inline {
   font-size: 13px;
 }
 .footer-inner {
-  max-width: 1160px;
+  max-width: 880px;
   margin: 0 auto;
   padding: 20px 24px;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 18px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px 24px;
+}
+.footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
 }
 .footer-inner a {
   color: var(--secondary);
@@ -531,6 +539,18 @@ main {
   .footer-inner {
     padding-left: 16px;
     padding-right: 16px;
+  }
+  .footer-inner {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .footer-note {
+    text-wrap: balance;
+  }
+  .footer-links {
+    display: grid;
+    grid-template-columns: repeat(3, max-content);
+    gap: 6px 22px;
   }
   .hero {
     flex-direction: column;
