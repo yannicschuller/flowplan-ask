@@ -35,7 +35,8 @@ test("the landing page says what Flo is, shows the status and switches the langu
 
 test("the public status: no numbers, CORS for the docs only", async ({ request }) => {
   const ok = await request.get("/api/status", { headers: { Origin: "https://docs.flowplan.org" } });
-  expect(await ok.json()).toEqual({ docs: true, discord: true, name: "Flo" });
+  // `configure`: whether the website's configurator gets proposals (flowplan#840).
+  expect(await ok.json()).toEqual({ docs: true, discord: true, configure: expect.any(Boolean), name: "Flo" });
   expect(ok.headers()["access-control-allow-origin"]).toBe("https://docs.flowplan.org");
   const other = await request.get("/api/status", { headers: { Origin: "https://evil.example" } });
   expect(other.headers()["access-control-allow-origin"]).toBeUndefined();
