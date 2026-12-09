@@ -16,7 +16,8 @@ test("the vendored catalogue is well-formed and only the subset", () => {
   assert.ok(CATALOG.locales.includes("en") && CATALOG.locales.includes("de"));
   assert.deepEqual(Object.keys(CATALOG).sort(), ["blocks", "format", "groups", "locales", "questions", "since", "version"]);
   for (const b of CATALOG.blocks) assert.deepEqual(Object.keys(b).sort(), ["description", "fixed", "group", "id", "label", "requires"]);
-  assert.ok(!/media|webm|webp|setupLink|settingRules/.test(file), "no media, rules or setup-link format");
+  // Keys and file names only: the texts may say "media server" (calls).
+  assert.ok(!/"(media|setupLink|settingRules)"\s*:|\.webm|\.webp/.test(file), "no media, rules or setup-link format");
   // Formatted as the script writes it.
   assert.equal(file, `${JSON.stringify(subsetCatalog(JSON.parse(file)), null, 2)}\n`);
   // Something to switch, and the always-on ones are not part of it.
