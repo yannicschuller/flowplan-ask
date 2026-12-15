@@ -6,6 +6,7 @@ import { LIMITS, ipKey, limit } from "./rate-limit";
 import { newChallenge, solveChallenge } from "./session";
 import { serviceState } from "./status";
 import { askRoute } from "./ask";
+import { feedbackRoute } from "./feedback";
 import { preflight, requireAllowedOrigin, withCors, type OriginScope } from "./cors";
 import { configureOn, configureRoute } from "./configure";
 import { configureCapBreach } from "./limits";
@@ -49,4 +50,4 @@ export async function sessionRoute(request: Request) {
   return json(solveChallenge(body.challenge, body.nonce));
 }
 
-export { askRoute, configureRoute };
+export { askRoute, configureRoute, feedbackRoute };

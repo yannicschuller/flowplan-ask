@@ -1,6 +1,6 @@
 // Fixed-window rate limits kept in the database (they survive restarts), for
 // what is not a question: proof-of-work challenges and sessions, wrong bot
-// and admin tokens. Keys hold ipKey(), a daily HMAC of the address – never
+// and admin tokens, answer ratings. Keys hold ipKey(), a daily HMAC of the address – never
 // an IP address itself. Questions are counted in lib/limits.ts.
 import { hmac } from "./secret";
 import { one, run, transaction } from "./db";
@@ -38,6 +38,9 @@ export const LIMITS = {
   session: [30, 3600],
   // Wrong bot or admin tokens.
   tokenFailures: [20, 600],
+  // Answer ratings (lib/feedback.ts): per hashed address, and the Discord bot as a whole.
+  feedback: [30, 600],
+  botFeedback: [600, 600],
 } as const;
 export const limit = (key: string, [max, seconds]: readonly [number, number], at = now()) => hit(key, max, seconds, at);
 

@@ -512,4 +512,5 @@ export function purgeLedger(at = now()) {
   run("DELETE FROM insights WHERE day<?", before);
   run("DELETE FROM drafts WHERE day<?", before);
   run("DELETE FROM configures WHERE day<?", before);
+  run("DELETE FROM rating_counts WHERE day<?", before);
 }

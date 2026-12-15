@@ -54,11 +54,13 @@ export type LogEntry = {
   costNano: number;
   latencyMs: number;
   outcome: "ok" | "refusal" | "max_tokens";
+  // The random id the client may rate the answer with (lib/feedback.ts); emptied after 24 hours.
+  answerId?: string | null;
 };
 export function logAnswer(settings: Settings, entry: LogEntry, at = now()) {
   if (!settings.logging.enabled) return;
   run(
-    "INSERT INTO qa_log(at,source,locale,question,answer,sources,model,input_tokens,output_tokens,cost_nano,latency_ms,outcome) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO qa_log(at,source,locale,question,answer,sources,model,input_tokens,output_tokens,cost_nano,latency_ms,outcome,answer_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
     at,
     entry.source,
     entry.locale,
@@ -71,10 +73,12 @@ export function logAnswer(settings: Settings, entry: LogEntry, at = now()) {
     Math.round(entry.costNano),
     entry.latencyMs,
     entry.outcome,
+    entry.answerId ?? null,
   );
 }
 
-// Retention (and everything when logging is off).
+// Retention (and everything when logging is off) – the entries' ratings
+// (log_ratings: reason and comment) go with them (ON DELETE CASCADE).
 export function purgeLog(settings: Settings, at = now()) {
   if (!settings.logging.enabled) return run("DELETE FROM qa_log").changes;
   return run("DELETE FROM qa_log WHERE at<?", at - settings.logging.retentionDays * DAY).changes;

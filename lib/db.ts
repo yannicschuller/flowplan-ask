@@ -1,7 +1,8 @@
 // One SQLite file in the data directory (node:sqlite). The schema is built by
 // numbered migrations; the table schema_version holds the last one applied.
 // Nothing here holds a plain IP address, a Discord id or a session token
-// (nor the text of a report draft):
+// (nor the text of a report draft), and an answer id never sits next to
+// any of them (migration 6):
 // subjects are HMACs (lib/subjects.ts), addresses daily HMACs (ipKey()).
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -233,6 +234,46 @@ const MIGRATIONS: string[] = [
    CREATE INDEX configures_month ON configures(month);
    CREATE INDEX configures_day ON configures(day);
    CREATE INDEX configures_pending ON configures(status) WHERE status = 'pending';`,
+  // 6: answer ratings (lib/feedback.ts, flowplan#1166). Every answer gets a
+  // random answer id (22 characters base64url) that is never stored with a
+  // subject, session or address – only with the anonymised log entry
+  // (qa_log.answer_id, emptied after 24 hours) while logging is on, else in
+  // rateable_answers (answer id, time, source, locale and the current
+  // rating, so a changed rating can replace its count; deleted after 24
+  // hours). log_ratings is the rating of a log entry: reason and the
+  // scrubbed comment, deleted with the entry (retention, logging off).
+  // rating_counts are counts only (the answer's UTC day, source, locale,
+  // rating, reason – '' for none), kept like the other statistics.
+  `ALTER TABLE qa_log ADD COLUMN answer_id TEXT;
+   CREATE UNIQUE INDEX qa_log_answer ON qa_log(answer_id) WHERE answer_id IS NOT NULL;
+   CREATE TABLE log_ratings (
+     log_id INTEGER PRIMARY KEY REFERENCES qa_log(id) ON DELETE CASCADE,
+     rated_at INTEGER NOT NULL,
+     rating TEXT NOT NULL CHECK (rating IN ('up','down')),
+     reason TEXT CHECK (reason IN ('wrong','incomplete','outdated','unclear','off_topic')),
+     comment TEXT,
+     handled_at INTEGER,
+     handled_by TEXT NOT NULL DEFAULT ''
+   );
+   CREATE INDEX log_ratings_rated ON log_ratings(rating, rated_at);
+   CREATE TABLE rateable_answers (
+     answer_id TEXT PRIMARY KEY,
+     created_at INTEGER NOT NULL,
+     source TEXT NOT NULL CHECK (source IN ('docs','discord')),
+     locale TEXT NOT NULL,
+     rating TEXT CHECK (rating IN ('up','down')),
+     reason TEXT NOT NULL DEFAULT ''
+   );
+   CREATE INDEX rateable_answers_created ON rateable_answers(created_at);
+   CREATE TABLE rating_counts (
+     day TEXT NOT NULL,
+     source TEXT NOT NULL CHECK (source IN ('docs','discord')),
+     locale TEXT NOT NULL,
+     rating TEXT NOT NULL CHECK (rating IN ('up','down')),
+     reason TEXT NOT NULL DEFAULT '',
+     count INTEGER NOT NULL,
+     PRIMARY KEY (day, source, locale, rating, reason)
+   );`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

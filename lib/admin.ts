@@ -19,6 +19,7 @@ import { listInsights, markInsightHandled, purgeInsights, readInsight, runInsigh
 import { MAX_HANDLED_TOPICS, addHandledTopic, editHandledTopic, listHandledTopics, removeHandledTopic } from "./handled-topics";
 import { configureCapBreach, configureNano, draftsNano, insightsNano } from "./limits";
 import type { Source } from "./limits";
+import { feedbackPrompt, feedbackStats, feedbackSummary, markFeedbackHandled } from "./feedback";
 
 export function requireAdmin(request: Request) {
   const token = config.adminToken();
@@ -66,6 +67,8 @@ export function adminSummary(at = now()) {
   for (const r of all<{ scope: keyof typeof rejected; n: number }>("SELECT scope, SUM(count) AS n FROM rejections WHERE substr(day,1,7)=? AND source IN ('docs','discord') GROUP BY scope", month))
     rejected[r.scope] = r.n;
   const ms = latencies("month=?", month);
+  // Answer ratings (lib/feedback.ts), by the answer's UTC day.
+  const feedback = feedbackSummary(at);
   return {
     status: {
       docs: state.docs,
@@ -87,8 +90,9 @@ export function adminSummary(at = now()) {
       configureRejected,
       budgetUsd,
       percent: budgetUsd > 0 ? Math.round((usd(spentMonth) / budgetUsd) * 1000) / 10 : 100,
+      feedback: feedback.month,
     },
-    today: totals(agg("day=?", dayKey(at))),
+    today: { ...totals(agg("day=?", dayKey(at))), feedback: feedback.today },
     bySource: {
       docs: totals(agg("month=? AND source='docs'", month)),
       discord: totals(agg("month=? AND source='discord'", month)),
@@ -258,6 +262,16 @@ export async function adminRoute(request: Request, name: string) {
         },
       });
     }
+    case "feedback":
+      // Ratings of the answers (lib/feedback.ts).
+      only("GET");
+      return json(feedbackStats(params));
+    case "feedback-handled":
+      only("POST");
+      return json(markFeedbackHandled(await readJson(request, 16 * 1024)));
+    case "feedback/prompt":
+      only("GET");
+      return json(feedbackPrompt(params));
     default:
       throw new HttpError(404, "not_found", "Not found.");
   }

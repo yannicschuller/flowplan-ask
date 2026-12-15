@@ -5,7 +5,8 @@
 // matter), the budget (reserved before the call), then the one model call,
 // the sanitised answer (without its sources and report lines – returned as
 // `sources` and `report` – and without any sources section of its own), the
-// real cost, the statistics and the optional log.
+// real cost, the statistics, the optional log and the answer id for a
+// rating (lib/feedback.ts).
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "./config";
 import { HttpError, bearer, clientIp, json, readJson } from "./http";
@@ -22,6 +23,7 @@ import { ceilingNano, costNano } from "./models";
 import { askClaude, describeError } from "./claude";
 import { linksIn, sanitizeAnswer } from "./sanitize";
 import { logAnswer } from "./qalog";
+import { newAnswerId, rememberAnswer } from "./feedback";
 import { recordTopics } from "./topics";
 import { nextMonth, now } from "./clock";
 import { requireAllowedOrigin } from "./cors";
@@ -236,6 +238,10 @@ export async function askRoute(request: Request): Promise<Response> {
     latencyMs,
   });
   recordTopics(sources, docsTerms(index, input.question));
+  // An answer (not a refusal) can be rated for 24 hours by its random id
+  // (lib/feedback.ts) – stored only on the anonymised log entry, or while
+  // the log is off with nothing but source and locale.
+  const answerId = status === "refusal" ? null : newAnswerId();
   logAnswer(settings, {
     source: asker.source,
     locale: input.locale,
@@ -248,7 +254,9 @@ export async function askRoute(request: Request): Promise<Response> {
     costNano: cost,
     latencyMs,
     outcome: status,
+    answerId,
   });
+  if (answerId) rememberAnswer(settings, answerId, asker.source, input.locale);
   const remaining = remainingToday(settings, asker.subject);
-  return json({ answer, sources, report, usage: remaining === null ? {} : { remainingToday: remaining } });
+  return json({ answer, sources, report, usage: remaining === null ? {} : { remainingToday: remaining }, ...(answerId ? { answerId } : {}) });
 }

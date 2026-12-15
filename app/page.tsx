@@ -92,6 +92,17 @@ export default async function Home() {
                 )
               : t("Fragen und Antworten werden nicht gespeichert.", "Questions and answers are not stored.")}
           </li>
+          <li>
+            {settings.logging.enabled
+              ? t(
+                  "Bewertungen (👍/👎, Grund und Kommentar) sind anonym: Sie hängen nur am anonymisierten Eintrag der Antwort und werden mit ihm gelöscht.",
+                  "Ratings (👍/👎, reason and comment) are anonymous: they are attached only to the answer's anonymised entry and deleted with it.",
+                )
+              : t(
+                  "Bewertungen (👍/👎) sind anonym: Flo zählt nur, wie oft und aus welchem Grund – ohne Frage, Antwort oder Kommentar.",
+                  "Ratings (👍/👎) are anonymous: Flo only counts how often and why – without the question, the answer or a comment.",
+                )}
+          </li>
         </ul>
         <p>
           <a href={`${docs}/${locale}/flo`}>{t("Mehr über Flo in der Doku", "More about Flo in the docs")}</a>

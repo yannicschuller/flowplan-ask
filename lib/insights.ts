@@ -10,8 +10,9 @@
 // own budget reservation (lib/limits.ts reserveInsight / settleInsight:
 // the maximum cost reserved before, the real cost from the usage after).
 // What goes to Anthropic: only the scrubbed question texts (scrubbed again
-// here) and for each whether Flo could answer it – never a subject, session,
-// id, source, channel, time or answer. At most the newest 500 questions,
+// here) and for each whether Flo could answer it, plus the questions whose
+// answer was rated 👎 with the reason chosen (never the comment) – never a
+// subject, session, id, source, channel, time or answer. At most the newest 500 questions,
 // each cut to 300 characters, at most 60 KB together.
 //
 // Scheduling: instrumentation.ts runs insightsTick() every few minutes;
@@ -34,7 +35,8 @@ import { insightReservedNano, reserveInsight, settleInsight } from "./limits";
 import { LimitError } from "./rate-limit";
 import { ceilingNano, costNano, usd } from "./models";
 import { describeError, summarizeClaude } from "./claude";
-import { insightsPromptBytes, insightsUserTurn, type InsightHandledTopic, type InsightQuestion } from "./prompt-insights";
+import { insightsPromptBytes, insightsUserTurn, type InsightHandledTopic, type InsightQuestion, type InsightRated } from "./prompt-insights";
+import { badlyRatedIn } from "./feedback";
 import { listHandledTopics } from "./handled-topics";
 import { scrub } from "./qalog";
 import { sanitizeInsightText } from "./sanitize";
@@ -42,6 +44,9 @@ import { sanitizeInsightText } from "./sanitize";
 export const MAX_INSIGHT_QUESTIONS = 500;
 export const MAX_INSIGHT_QUESTION_CHARS = 300;
 export const MAX_INSIGHT_DATA_BYTES = 60_000;
+// The questions whose answer was rated 👎 (lib/feedback.ts): at most this many, this many bytes.
+export const MAX_INSIGHT_RATED = 100;
+export const MAX_INSIGHT_RATED_BYTES = 20_000;
 export const INSIGHTS_MAX_TOKENS = 4000;
 // How often a failed scheduled period is tried again (on later ticks).
 export const INSIGHT_RETRIES = 3;
@@ -163,6 +168,21 @@ export function collectQuestions(fromAt: number, toAt: number): Collected {
   return out;
 }
 
+// The period's 👎-rated answers: the question (scrubbed again, cut) and the reason – nothing else.
+export function collectBadlyRated(fromAt: number, toAt: number): InsightRated[] {
+  const out: InsightRated[] = [];
+  let bytes = 0;
+  for (const r of badlyRatedIn(fromAt, toAt, MAX_INSIGHT_RATED)) {
+    const text = cleanQuestion(r.question);
+    if (!text) continue;
+    const size = Buffer.byteLength(text, "utf8") + 40;
+    if (bytes + size > MAX_INSIGHT_RATED_BYTES) break;
+    bytes += size;
+    out.push({ text, reason: r.reason ?? "none" });
+  }
+  return out;
+}
+
 // ---- what comes back -----------------------------------------------------------
 export type InsightResult = {
   topics: { title: string; count: number }[];
@@ -170,8 +190,10 @@ export type InsightResult = {
   ideas: { kind: "docs" | "feature"; title: string; detail: string }[];
   // Handled topics still asked without an answer (missing in summaries made before it existed).
   stillOpen?: { topic: string; count: number; note: string }[];
+  // Topics of answers rated 👎 (only when the period had any and the model returned them).
+  badlyRated?: { topic: string; count: number; note: string }[];
 };
-const LIMITS = { topics: 12, unanswered: 25, ideas: 12, stillOpen: 12 };
+const LIMITS = { topics: 12, unanswered: 25, ideas: 12, stillOpen: 12, badlyRated: 12 };
 
 // The model's answer → a clean result, or null when it is no usable JSON
 // object. Every string passes the answer sanitiser (no HTML, links only to
@@ -211,6 +233,13 @@ export function parseInsights(text: string, maxCount: number): InsightResult | n
     stillOpen: list(o.stillOpen, LIMITS.stillOpen)
       .map((e) => ({ topic: txt(e.topic, 80), count: Math.max(1, count(e.count)), note: txt(e.note, 300) }))
       .filter((e) => e.topic),
+    ...(Array.isArray(o.badlyRated)
+      ? {
+          badlyRated: list(o.badlyRated, LIMITS.badlyRated)
+            .map((e) => ({ topic: txt(e.topic, 80), count: Math.max(1, count(e.count)), note: txt(e.note, 300) }))
+            .filter((e) => e.topic),
+        }
+      : {}),
   };
 }
 
@@ -254,6 +283,11 @@ export function maintainerPrompt(e: PromptInput) {
   if (e.result.ideas.length) {
     lines.push("", "Candidate docs pages and features (suggested by the summary, unchecked):");
     for (const i of e.result.ideas) lines.push(`- [${i.kind}] ${i.title}${i.detail ? ` – ${i.detail}` : ""}`);
+  }
+  const badlyRated = e.result.badlyRated ?? [];
+  if (badlyRated.length) {
+    lines.push("", "Answers users rated as bad, by topic:");
+    for (const b of badlyRated) lines.push(`- ${b.topic} (×${b.count})${b.note ? ` – ${b.note}` : ""}`);
   }
   if (stillOpen.length) {
     lines.push("", "Already handled, but still asked without an answer:");
@@ -311,7 +345,9 @@ export async function runInsights(opts: { kind: "scheduled" | "manual"; actor?: 
       actor: opts.actor,
       at,
     };
-    const user = data.questions.length ? insightsUserTurn({ period: w.label, total: data.total, questions: data.questions, handled: handledForPrompt() }) : "";
+    const user = data.questions.length
+      ? insightsUserTurn({ period: w.label, total: data.total, questions: data.questions, handled: handledForPrompt(), badlyRated: collectBadlyRated(w.fromAt, w.toAt) })
+      : "";
     // Nothing asked: an 'empty' summary, no call, nothing spent.
     const reserved = reserveInsight({ ...base, ceilingNano: user ? ceilingNano(model, insightsPromptBytes(user), INSIGHTS_MAX_TOKENS) : 0 });
     if ("skipped" in reserved) return reserved.skipped === "busy" ? skip(409, "busy", "A summary is being generated right now.") : { skipped: reserved.skipped };

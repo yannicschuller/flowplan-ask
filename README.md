@@ -106,9 +106,9 @@ A regular summary of what people asked Flo, for the maintainer – shown in flow
   </handled_topics>
   ```
 
-  The `<handled_topics>` block is there only when the maintainer has [handled topics](#handled-marks-and-handled-topics).
+  The `<handled_topics>` block is there only when the maintainer has [handled topics](#handled-marks-and-handled-topics). A `<badly_rated>` block (between the two) holds the questions of the period whose answer someone [rated 👎](#ratings), each with the reason chosen – `<b n="1" reason="outdated">How do I restore a backup?</b>` (`wrong` | `incomplete` | `outdated` | `unclear` | `off_topic` | `none`; at most the newest 100, 20 KB; scrubbed again, never the comment); it is there only while the period has such answers.
 - **Its own budget reservation** (`lib/limits.ts` `reserveInsight` / `settleInsight`): in one `BEGIN IMMEDIATE` transaction the monthly budget and the global cost limits (per day and month) are checked and the summary's **maximum cost** is reserved (every prompt byte at the cache-write price plus 4000 output tokens); afterwards the real cost from `usage` replaces it. Summaries count against the budget and the global cost limits like questions do, but never as questions (no question counts, no per-person limits); `/api/admin/summary` shows them as `month.insightsCostUsd`. A failed call costs nothing unless it may have been billed (timeout, dropped connection: the reserved worst case); a summary that died with the process is settled like that by the hourly clean-up.
-- **The answer is untrusted text**: parsed as JSON (a code fence or text around the object is tolerated), at most 12 topics, 25 unanswered questions, 12 ideas and 12 still-open handled topics, counts whole numbers between 0 and the number of questions, unknown fields dropped; every string passes the answer sanitiser (no HTML, links only to the allow-list, mentions defused) and the log's scrubber, on one line and bounded. No usable JSON (or a refusal, or `max_tokens`) → the summary is stored as failed (`invalid_answer`, `refusal`, `max_tokens`), its cost still counted.
+- **The answer is untrusted text**: parsed as JSON (a code fence or text around the object is tolerated), at most 12 topics, 25 unanswered questions, 12 ideas, 12 still-open handled topics and 12 topics of badly rated answers (`badlyRated`, optional in the schema – only when the model returns it), counts whole numbers between 0 and the number of questions, unknown fields dropped; every string passes the answer sanitiser (no HTML, links only to the allow-list, mentions defused) and the log's scrubber, on one line and bounded. No usable JSON (or a refusal, or `max_tokens`) → the summary is stored as failed (`invalid_answer`, `refusal`, `max_tokens`), its cost still counted.
 - **Schedule** (`insights.interval`: `off` | `daily` (default) | `weekly`): an in-process timer (started with the server in `instrumentation.ts`, every 10 minutes) summarises the previous full period once – the UTC day, or the ISO week Monday to Sunday – shortly after it ends. Idempotent per period (a unique period in the table), one summary at a time (a pending one blocks every other, also across processes), a failed period is tried again on later ticks at most 3 times. A day without questions is stored as `empty` (no call, nothing spent). **Generate now** (`POST /api/admin/insights`) summarises the questions since the end of the newest summary [marked as handled](#handled-marks-and-handled-topics) – at most the last 30 days; without any mark the last 24 hours (daily) or 7 days (weekly or off). Scheduled runs always summarise their period, whatever is marked. The question limits (newest 500, 60 KB) apply to every window.
 - <a id="handled-marks-and-handled-topics"></a>**Handled marks and handled topics** – so the summaries stop repeating what the maintainer already dealt with:
   - **Mark a summary as handled** (`POST /api/admin/insight-handled`, stores `handled_at` and who): "Generate now" then starts where the newest marked summary ended (its `to`; at most 30 days back – older marks give the last 30 days, `basis: "capped"`). Only finished summaries (`ok`, `empty`) can be marked; taking the mark away goes back to the default window.
@@ -172,6 +172,16 @@ The feature configurator on flowplan.org (flowplan#840, part of the feature assi
 - **Never stored, never logged**: neither the text nor the proposal is kept (the ledger row has only counts, tokens and costs); the Q&A log and the insights are for questions only, whatever `logging.enabled` says.
 - Cost (Haiku 5.5): about 2,000 input tokens (most of them the cacheable system prompt and the block list) and 300–800 output tokens, **≈ $0.0005** per proposal; the reserved worst case about $0.002.
 
+## Ratings
+
+People rate Flo's answers 👍 or 👎 – with 👎 optionally a reason (`wrong`, `incomplete`, `outdated`, `unclear`, `off_topic`) and a comment (at most 500 characters) – in the docs panel and on Discord (`lib/feedback.ts`, flowplan#1166). The maintainer sees them in flowplan-admin and gets a ready-to-copy prompt for a coding session with the 👎 answers ([Admin API](#get-apiadminfeedbackdays30)); the insight summaries name the topics of badly rated answers ([Insights](#insights)).
+
+- **Anonymous.** Every answer (not a refusal or an error) carries `answerId`: 16 random bytes (22 characters base64url), unguessable, never derived from or stored with a subject, session, address or Discord id. A rating is accepted for **24 hours** after the answer; the last one wins (a changed rating replaces its count). After 24 hours the id is forgotten (hourly clean-up).
+- **Q&A log on**: the id sits only on the anonymised log entry; the rating (rating, reason, the comment – cleaned of control characters and scrubbed like the log, e-mail addresses, numbers, addresses and tokens masked) is attached to that entry and **deleted with it** (retention, and all of it when logging is turned off).
+- **Q&A log off**: the id sits only in a short-lived table with the answer's time, source and locale (and its current rating, so a change can replace the count) and is deleted after 24 hours. Only **counts** are kept: UTC day of the answer, source, locale, rating and reason – no question, answer or comment; a comment sent while the log is off is dropped.
+- **Counts** (both modes) are kept like the other statistics (400 days); `/api/admin/summary` shows today's and this month's.
+- **Limits**: 30 ratings per 10 minutes per hashed address (`ipKey()`); the Discord bot as a whole 600 per 10 minutes.
+
 ## Public API
 
 CORS: `Access-Control-Allow-Origin` only for the origins in `ASK_ALLOWED_ORIGINS` (default `https://docs.flowplan.org`; they may use `/api/ask`) and `ASK_CONFIGURE_ORIGINS` (default `https://flowplan.org`; they may use `/api/configure`), never with credentials; both may use `/api/session` and `/api/status`. Preflights (`OPTIONS`) allow `Content-Type, X-Ask-Session` for the origins of that path. A browser request with an `Origin` the path does not allow is refused (403). No cookies anywhere. Request bodies must be `application/json` (else 415) and are size-limited (413). Errors are JSON `{ error, message, … }`; times are ISO 8601.
@@ -209,7 +219,7 @@ Docs: header `X-Ask-Session: <sessionToken>`. Discord: `Authorization: Bearer <A
 }
 ```
 
-→ `200 { "answer": "<markdown>", "sources": [{ "title": "First steps – Sign in or sign up", "url": "https://docs.flowplan.org/de/first-steps#…" }], "report": null, "usage": { "remainingToday": 37 } }` (`remainingToday` is the subject's questions left today; `report` is `"bug"`, `"feature"` or `null` – whether the question looks like a bug or a feature request the docs don't solve, see [Report drafts](#report-drafts); clients that don't offer reports ignore it).
+→ `200 { "answer": "<markdown>", "sources": [{ "title": "First steps – Sign in or sign up", "url": "https://docs.flowplan.org/de/first-steps#…" }], "report": null, "usage": { "remainingToday": 37 }, "answerId": "Xk3m…(22 characters)" }` (`answerId` – 22 characters base64url – is there for every answer except a refusal, see [`POST /api/feedback`](#post-apifeedback); `remainingToday` is the subject's questions left today; `report` is `"bug"`, `"feature"` or `null` – whether the question looks like a bug or a feature request the docs don't solve, see [Report drafts](#report-drafts); clients that don't offer reports ignore it).
 
 History: the newest `maxTurns` entries (each question and each answer counts as one), then the oldest dropped until all fit into `maxConversationChars`. `channelId`, `roleIds` and `subject` are never sent to Anthropic and never stored in clear.
 
@@ -225,6 +235,30 @@ History: the newest `maxTurns` entries (each question and each answer counts as 
 | 429 | `{ error: "limit", scope: "subject" \| "global" \| "budget", retryAt }` | a limit (also `Retry-After`); a blocked subject gets `scope: "subject"` until the next month |
 | 503 | `{ error: "off" }` | Flo, this source, or the API key is off |
 | 502 | `{ error: "upstream" }` / `{ error: "unavailable" }` | the Claude API failed / the docs can't be read – try again later |
+
+### `POST /api/feedback`
+
+A [rating](#ratings) of one answer. Docs: from an allowed `Origin` (`ASK_ALLOWED_ORIGINS`, CORS as for `/api/ask`), no session and no proof of work needed – the unguessable `answerId` is the proof (an `X-Ask-Session` header is ignored). Discord: `Authorization: Bearer <ASK_BOT_TOKEN>` without an `Origin` header (or [`POST /api/bot/feedback`](#bot-api), same body). An answer can only be rated through the channel it was given in (a Discord answer not from the docs, and the other way round).
+
+```jsonc
+{
+  "answerId": "<from the answer>",  // 22 characters [A-Za-z0-9_-]
+  "rating": "down",                 // "up" | "down"
+  "reason": "outdated",             // optional, only with "down": "wrong" | "incomplete" | "outdated" | "unclear" | "off_topic"
+  "comment": "The menu is called …" // optional, only with "down": at most 500 characters (kept only while the Q&A log is on)
+}
+```
+
+→ `200 { "ok": true }`. With `"up"`, `reason` and `comment` are ignored. Rating again within 24 hours replaces the earlier rating.
+
+| Status | Body | When |
+| --- | --- | --- |
+| 400 | `{ error: "invalid" }` | bad `answerId`, `rating`, `reason` or `comment` (longer than 500 characters), and `invalid_json` |
+| 401 | `unauthorized` | wrong bot token (rate-limited per hashed address) |
+| 403 | `cross_origin` | an `Origin` that is not allowed (or the bot token from a browser) |
+| 404 | `{ error: "unknown_answer" }` | unknown answer, older than 24 hours, or from the other channel |
+| 413 / 415 | `too_large` / `unsupported_media_type` | body over 4 KB / not JSON |
+| 429 | `{ error: "limit", scope: "subject", retryAt }` | 30 ratings per 10 minutes per hashed address (the bot: 600) – also `Retry-After` |
 
 ### `POST /api/configure`
 
@@ -273,7 +307,7 @@ For the website's feature configurator (flowplan-website, flowplan#840) – see 
 
 ## Bot API
 
-For the Discord bot's moderators (server to server): `Authorization: Bearer <ASK_BOT_TOKEN>`, compared in constant time; without a bot token configured both paths answer **404**, a wrong token **401** (rate-limited per hashed address), a request with an `Origin` header **403**. JSON, no CORS headers. Only the bot can compute a Discord user's subject, so this is how Discord users get onto the [block list](#get--post--delete-apiadminblocklist).
+For the Discord bot's moderators (server to server): `Authorization: Bearer <ASK_BOT_TOKEN>`, compared in constant time; without a bot token configured every path answers **404**, a wrong token **401** (rate-limited per hashed address), a request with an `Origin` header **403**. JSON, no CORS headers. Only the bot can compute a Discord user's subject, so this is how Discord users get onto the [block list](#get--post--delete-apiadminblocklist).
 
 - `POST /api/bot/block` `{ "subject": "<the bot's HMAC of the user id>", "note": "spam", "actor": "discord-mod" }` → `{ "short": "Ab3dE6gH9jK1" }` – adds the user (or changes the note), the same as the admin's `POST /api/admin/blocklist` with `source: "discord"`.
 - `POST /api/bot/unblock` `{ "subject": "…", "actor": "discord-mod" }` → `{ "short": "…" }`; 404 when not on the list.
@@ -289,6 +323,8 @@ For the Discord bot's moderators (server to server): `Authorization: Bearer <ASK
   ```
 
   → `200 { "kind": "bug", "draft": { … }, "missing": ["version", "logs"], "usage": { "remainingToday": 4 } }` with, for `bug`, `{ "title", "what", "steps": ["…"], "expected", "version", "hosting", "database", "client", "environment", "logs" }` and, for `feature`, `{ "title", "problem", "proposal", "alternatives" }`. Strings are plain text (`what`, `expected`, `logs`, `problem`, `proposal`, `alternatives` may have line breaks); `version`, `hosting`, `database`, `client`, `environment`, `logs`, `proposal` and `alternatives` are `null` when the conversation doesn't say; `hosting` and `database` are one of the bug template's options, `client` its options joined with `, `. `missing` lists the empty fields in template order (the bot asks for them). `remainingToday` is the person's drafts left today. Errors: 400 `invalid_kind`, `invalid_subject`, `invalid_history`; 429 `{ error: "limit", scope: "subject" | "global" | "budget", retryAt }` (drafts per day, the person's cost limits, a blocked subject); 503 `off` (Flo, Discord, `reports.enabled` or the API key off); 502 `upstream` / `no_draft`.
+
+- `POST /api/bot/feedback` – a [rating](#ratings) of an answer the bot got from `/api/ask`: the body and answers of [`POST /api/feedback`](#post-apifeedback) (`{ "answerId", "rating", "reason"?, "comment"? }` → `{ "ok": true }`; 400 `invalid`, 404 `unknown_answer`, 429 `limit`). The same as `POST /api/feedback` with the bot token. No subject: a rating is never linked to the person.
 
 `short` is the short hash flowplan-admin shows for the entry. `actor` is optional and not stored; it must be `"discord-mod"` or the moderator's hashed id (8–128 characters `[A-Za-z0-9+/=_.:-]`) – never a name (400 `invalid_actor`). A bad `subject` is 400 `invalid_subject`.
 
@@ -352,8 +388,8 @@ For flowplan-admin (server to server): every request needs `Authorization: Beare
 ```jsonc
 {
   "status": { "docs": true, "discord": true, "configure": true, "budgetReached": false, "warn": false },
-  "month": { "questions": 812, "inputTokens": 2100000, "outputTokens": 120000, "costUsd": 0.41, "budgetUsd": 20, "percent": 2.1 },
-  "today": { "questions": 31, "inputTokens": 80000, "outputTokens": 4600, "costUsd": 0.02 },
+  "month": { "questions": 812, "inputTokens": 2100000, "outputTokens": 120000, "costUsd": 0.41, "budgetUsd": 20, "percent": 2.1, "feedback": { "up": 40, "down": 6 } },
+  "today": { "questions": 31, "inputTokens": 80000, "outputTokens": 4600, "costUsd": 0.02, "feedback": { "up": 2, "down": 0 } },
   "bySource": { "docs": { "questions": 600, … }, "discord": { "questions": 212, … } }, // month totals
   "rejected": { "subject": 4, "global": 0, "budget": 0, "off": 2 },                   // this month
   "errors": { "count": 3, "rate": 0.004 },                                             // this month, rate = errors / questions
@@ -361,7 +397,7 @@ For flowplan-admin (server to server): every request needs `Authorization: Beare
 }
 ```
 
-`inputTokens` = input + cache read + cache write tokens. `costUsd` includes reservations of questions still in flight (as the budget does). `month.costUsd` and `month.percent` also include the [insight summaries](#insights), the [report drafts](#report-drafts) and the [configurator proposals](#configurator) (they count against the budget), shown on their own as `month.insightsCostUsd`, `month.draftsCostUsd` and `month.configureCostUsd` (with `month.drafts`, the drafts this month, and `month.draftsOk`, those that gave a draft; `month.configures`, the proposals this month, `month.configuresOk`, those that gave a proposal, and `month.configureRejected`, the configurator requests refused by a limit or because it was off); `status.configure` is the same as `configure` in `/api/status`; `today`, `bySource`, `rejected` and `/usage` are questions only.
+`inputTokens` = input + cache read + cache write tokens. `costUsd` includes reservations of questions still in flight (as the budget does). `month.costUsd` and `month.percent` also include the [insight summaries](#insights), the [report drafts](#report-drafts) and the [configurator proposals](#configurator) (they count against the budget), shown on their own as `month.insightsCostUsd`, `month.draftsCostUsd` and `month.configureCostUsd` (with `month.drafts`, the drafts this month, and `month.draftsOk`, those that gave a draft; `month.configures`, the proposals this month, `month.configuresOk`, those that gave a proposal, and `month.configureRejected`, the configurator requests refused by a limit or because it was off); `status.configure` is the same as `configure` in `/api/status`; `month.feedback` and `today.feedback` are the [ratings](#ratings) of the answers given this month / today (UTC; the latest rating of each answer); `today`, `bySource`, `rejected` and `/usage` are questions only.
 
 ### `GET /api/admin/usage?from=&to=&granularity=day`
 
@@ -417,7 +453,7 @@ The [insight summaries](#insights).
   }
   ```
   `kind` is `scheduled` or `manual`; `period` is `YYYY-MM-DD` or `YYYY-Www` (ISO week) for scheduled ones, null for manual ones; `label` is the period as shown (a date or `from – to`).
-- `GET /api/admin/insights?id=12` → `{ "entry": { …the fields above without topTopics/ideas…, "result": { "topics": [{ "title", "count" }], "unanswered": [{ "question", "count", "note" }], "ideas": [{ "kind": "docs" | "feature", "title", "detail" }], "stillOpen": [{ "topic", "count", "note" }] } | null, "prompt": "Here are the open questions from Flo users …" | null } }`; 404 `not_found` (also once its content is purged), 400 `invalid_id`.
+- `GET /api/admin/insights?id=12` → `{ "entry": { …the fields above without topTopics/ideas…, "result": { "topics": [{ "title", "count" }], "unanswered": [{ "question", "count", "note" }], "ideas": [{ "kind": "docs" | "feature", "title", "detail" }], "stillOpen": [{ "topic", "count", "note" }], "badlyRated"?: [{ "topic", "count", "note" }] } | null, "prompt": "Here are the open questions from Flo users …" | null } }` (`badlyRated` only when the period had 👎-rated answers and the summary named their topics; the prompt then lists them as "Answers users rated as bad, by topic"); 404 `not_found` (also once its content is purged), 400 `invalid_id`.
 - `POST /api/admin/insights` `{ "actor": "yannic" }` – **Generate now**, synchronous (up to about a minute) → `{ "entry": { … as with ?id= } }` (status `ok`, `empty` or `error`). Errors: 409 `log_off` (the Q&A log is off), 409 `busy` (one is running), 503 `off` (no API key), 429 `{ error: "limit", scope: "budget" | "global" }`, 502 `upstream`.
 
 - `POST /api/admin/insight-handled` `{ "id": 12, "handled": true, "actor": "yannic" }` – mark a summary as handled (or `false`: take the mark away) → `{ "entry": { … as with ?id= } }`. Errors: 400 `invalid_id`, `invalid_handled`; 404 `not_found` (also while the log is off or once its content is purged); 409 `not_handleable` (only `ok` and `empty` summaries).
@@ -435,6 +471,35 @@ The [handled topics](#handled-marks-and-handled-topics), oldest first.
 
 Errors: 400 `invalid_topic` (title empty or longer than 80 characters, note longer than 200, unknown status) or `invalid_id`; 404 `not_found`; 409 `exists` (the same title, ignoring case) or `too_many` (100).
 
+### `GET /api/admin/feedback?days=30`
+
+The [ratings](#ratings) of the last `days` UTC days, today included (`days` 1–90, default 30; else 400 `invalid_days`). Counts by the answer's day; each answer counts once, with its latest rating.
+
+```jsonc
+{
+  "enabled": true,                                  // the Q&A log is on (else "entries" is empty)
+  "days": 30,
+  "totals": { "up": 40, "down": 6 },
+  "byDay": [{ "day": "2026-11-17", "up": 2, "down": 0 }, …],   // every day of the window, oldest first
+  "bySource": { "docs": { "up": 30, "down": 4 }, "discord": { "up": 10, "down": 2 } },
+  "byLocale": { "de": { "up": 25, "down": 3 }, "en": { "up": 15, "down": 3 } },  // only locales with ratings
+  "byReason": { "wrong": 1, "incomplete": 2, "outdated": 1, "unclear": 0, "off_topic": 0, "none": 2 }, // 👎 only
+  "entries": [{ "id": 812, "at": "2026-12-14T09:12:00.000Z", "source": "docs", "locale": "de", "rating": "down",
+                "reason": "outdated", "comment": "…" , "question": "…", "answer": "…",
+                "sources": [{ "title", "url" }], "handled": false }]
+}
+```
+
+`entries` (only while the Q&A log is on): the 👎 answers rated in the window, unhandled first, then newest first, at most 200; `handled=0` or `handled=1` returns only unhandled or handled ones (else 400 `invalid_handled`). `id` is the log entry's id, `at` when it was rated; `reason` and `comment` are `null` when not given; texts are the anonymised log's (the comment scrubbed the same way).
+
+### `POST /api/admin/feedback-handled`
+
+`{ "ids": [812, 815], "handled": true, "actor": "yannic" }` → `{ "ok": true, "count": 2 }` – marks 👎 entries as handled (`false`: unhandled again); `count` is how many changed (0 while the log is off). A new rating of the answer makes it unhandled again. Errors: 400 `invalid_ids` (1–500 positive integers), `invalid_handled`.
+
+### `GET /api/admin/feedback/prompt?days=30`
+
+→ `{ "prompt": "Here are 6 answers from Flo, Flowplan's docs assistant, that users rated as bad in the last 30 days. …", "count": 6 }` – a ready-to-copy English prompt for a coding session: what to check (missing or wrong docs in flowplan's `docs/`, the system prompt in `lib/prompt.ts`, the excerpt choice), what to propose (docs changes in German and English, prompt changes) and, newest first, the unhandled 👎 entries of the window – each with date, source, locale, reason, comment, question, Flo's answer and the docs pages it used – at most 60 KB (`count` is how many are included; the prompt says how many older ones were left out). `{ "prompt": null, "count": 0 }` while the log is off or when there are none.
+
 ### `GET /api/admin/export?format=csv&from=&to=`
 
 The daily usage (fields as in `/usage`) as a CSV download: header line, RFC 4180 quoting, CRLF; cells starting with `= + - @` get a leading `'`.
@@ -447,7 +512,8 @@ The daily usage (fields as in `/usage`) as a CSV download: header line, RFC 4180
 - **Abuse**: proof-of-work sessions, per-subject, per-address, global and budget limits, the block list, body size and length limits, 2-hour sessions. The SDK retries a failed call at most once (45 s timeout); a request that died with the process keeps its reserved cost.
 - **No IP addresses stored**: addresses are used only through `ipKey()`, a daily rotating HMAC. Subjects are HMACs and are emptied from the ledger after 40 days (the counts stay for the statistics, 400 days).
 - **No cookies, no tracking**, no external fonts or scripts. A strict Content Security Policy on the page (`proxy.ts`): scripts only with the per-request nonce, no inline scripts or style attributes, no framing, no external hosts.
-- **Logging is off by default.** When on: anonymised (see the log above), deleted after `retentionDays` (checked hourly), all deleted when turned off – the insights' content with it. The landing page says whether it is on.
+- **Logging is off by default.** When on: anonymised (see the log above), deleted after `retentionDays` (checked hourly), all deleted when turned off – the insights' content and the ratings' reasons and comments with it. The landing page says whether it is on.
+- **Ratings are anonymous** ([Ratings](#ratings)): the answer id is random and never stored with a subject, session, address or Discord id, and forgotten after 24 hours. With the log on the rating (and the scrubbed comment) is part of the anonymised log entry and is deleted with it; with the log off only counts (day, source, locale, rating, reason) are kept and a comment is dropped. The insight summary gets the 👎-rated questions with their reason – never the comment. The landing page says what is kept.
 - Notice shown to people (docs panel and `/ask`): „Deine Frage geht an Anthropic (Claude) und wird nur aus den öffentlichen Docs beantwortet.“ / "Your question goes to Anthropic (Claude) and is answered only from the public docs."
 
 ## Environment variables

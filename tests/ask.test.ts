@@ -282,7 +282,7 @@ test("logging: off by default; when on, anonymised and without subject", async (
   assert.equal(rows.length, 1);
   assert.equal(rows[0].question, "Passkey? I'm [e-mail], call [number]");
   // No subject, no session, no address – only the answer and its numbers.
-  assert.deepEqual(Object.keys(rows[0]).sort(), ["answer", "at", "cost_nano", "id", "input_tokens", "latency_ms", "locale", "model", "outcome", "output_tokens", "question", "source", "sources"]);
+  assert.deepEqual(Object.keys(rows[0]).sort(), ["answer", "answer_id", "at", "cost_nano", "id", "input_tokens", "latency_ms", "locale", "model", "outcome", "output_tokens", "question", "source", "sources"]);
 });
 
 test("the docs unreachable: 502 without a model call", async () => {
