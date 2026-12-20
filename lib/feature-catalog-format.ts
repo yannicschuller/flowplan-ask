@@ -31,8 +31,8 @@ export function catalogProblems(v: unknown): string[] {
   if (!Number.isInteger(v.version) || (v.version as number) < 1) errors.push("version: integer ≥ 1");
   if (typeof v.since !== "string" || !/^\d+\.\d+\.\d+$/.test(v.since)) errors.push("since: a version x.y.z");
   const locales = Array.isArray(v.locales) ? v.locales : [];
-  if (!locales.length || !locales.every((l) => typeof l === "string" && /^[a-z]{2}$/.test(l)) || !locales.includes("en"))
-    errors.push("locales: two-letter codes, en among them");
+  if (!locales.length || !locales.every((l) => typeof l === "string" && /^[a-z]{2}(-[A-Z][a-z]{3})?$/.test(l)) || !locales.includes("en"))
+    errors.push("locales: two-letter codes (with a script, e.g. zh-Hant), en among them");
   const text = (t: unknown, where: string, max: number) => {
     if (!isObj(t) || !plain(t.en, max)) errors.push(`${where}: an English text (≤ ${max} characters, one line)`);
     else for (const [k, s] of Object.entries(t)) if (!locales.includes(k) || !plain(s, max)) errors.push(`${where}.${k}: a text in a catalogue locale`);

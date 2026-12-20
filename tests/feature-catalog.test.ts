@@ -14,6 +14,8 @@ test("the vendored catalogue is well-formed and only the subset", () => {
   assert.equal(CATALOG.format, CATALOG_FORMAT);
   assert.ok(Number.isInteger(CATALOG.version) && CATALOG.version >= 1);
   assert.ok(CATALOG.locales.includes("en") && CATALOG.locales.includes("de"));
+  // Locales with a script (zh-Hant) are catalogue locales too.
+  assert.ok(CATALOG.locales.includes("zh-Hant"));
   assert.deepEqual(Object.keys(CATALOG).sort(), ["blocks", "format", "groups", "locales", "questions", "since", "version"]);
   for (const b of CATALOG.blocks) assert.deepEqual(Object.keys(b).sort(), ["description", "fixed", "group", "id", "label", "requires"]);
   // Keys and file names only: the texts may say "media server" (calls).
@@ -76,6 +78,7 @@ test("vendoring: a server catalogue is cut to the subset; a broken one is refuse
     ["markup in a description", broken((s) => (s.blocks[1].description.en = "<script>x</script>"))],
     ["a line break", broken((s) => (s.blocks[1].description.en = "two\nlines"))],
     ["text in an unknown locale", broken((s) => (s.blocks[1].label.xx = "x"))],
+    ["a locale that is no language code", broken((s) => s.locales.push("zh_hant"))],
     ["nothing switchable", broken((s) => (s.blocks[1].fixed = true))],
     ["answers", broken((s) => (s.questions[0].answers = []))],
   ] as const) {
