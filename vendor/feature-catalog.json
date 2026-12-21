@@ -676,6 +676,36 @@
       }
     },
     {
+      "id": "mail",
+      "group": "planning",
+      "fixed": false,
+      "requires": [],
+      "label": {
+        "de": "E-Mail",
+        "en": "Email",
+        "fr": "E-mail",
+        "pl": "E-mail",
+        "pt": "E-mail",
+        "zh": "电子邮件",
+        "ru": "E-mail",
+        "es": "Correo electrónico",
+        "hi": "ईमेल",
+        "zh-Hant": "電子郵件"
+      },
+      "description": {
+        "de": "Eigene Postfächer per IMAP lesen und beantworten, im Browser verschlüsselt, und Mails zu Aufgaben machen.",
+        "en": "Read and answer your own mailboxes over IMAP, encrypted in the browser, and turn mails into tasks.",
+        "fr": "Lisez vos propres boîtes mail via IMAP et répondez-y, chiffrées dans le navigateur, et transformez des e-mails en tâches.",
+        "pl": "Czytaj i odpowiadaj na maile z własnych skrzynek przez IMAP, szyfrowane w przeglądarce, i zamieniaj maile w zadania.",
+        "pt": "Leia e responda às suas próprias caixas de correio por IMAP, encriptadas no navegador, e transforme e-mails em tarefas.",
+        "zh": "通过 IMAP 阅读和回复你自己的邮箱，在浏览器中加密，并把邮件变成任务。",
+        "ru": "Читайте свои почтовые ящики по IMAP и отвечайте на письма – с шифрованием в браузере – и превращайте письма в задачи.",
+        "es": "Lee y responde tus propios buzones por IMAP, cifrados en el navegador, y convierte correos en tareas.",
+        "hi": "IMAP से अपने मेलबॉक्स पढ़ें और जवाब दें, ब्राउज़र में एन्क्रिप्टेड, और मेल को कार्य बनाएँ।",
+        "zh-Hant": "透過 IMAP 閱讀和回覆你自己的信箱，在瀏覽器中加密，並把郵件變成任務。"
+      }
+    },
+    {
       "id": "flashcards",
       "group": "learning",
       "fixed": false,
@@ -725,16 +755,16 @@
         "zh-Hant": "發佈與公開連結"
       },
       "description": {
-        "de": "Seiten im Web veröffentlichen und Links für Menschen ohne Konto teilen.",
-        "en": "Publish pages on the web and share links with people without an account.",
-        "fr": "Publier des pages sur le Web et partager des liens avec des personnes sans compte.",
-        "pl": "Publikuj strony w sieci i udostępniaj linki osobom bez konta.",
-        "pt": "Publicar páginas na web e partilhar ligações com pessoas sem conta.",
-        "zh": "在网上发布页面，并与没有账户的人分享链接。",
-        "ru": "Публикуйте страницы в интернете и делитесь ссылками с людьми без учётной записи.",
-        "es": "Publica páginas en la web y comparte enlaces con personas sin cuenta.",
-        "hi": "पेज वेब पर प्रकाशित करें और बिना खाते वाले लोगों के साथ लिंक साझा करें।",
-        "zh-Hant": "在網上發佈頁面，並與沒有帳號的人分享連結。"
+        "de": "Seiten und ganze Bereiche im Web veröffentlichen, mit Seitenleiste und Suche, und Links für Menschen ohne Konto teilen.",
+        "en": "Publish pages and whole spaces on the web, with a side bar and search, and share links with people without an account.",
+        "fr": "Publiez des pages et des espaces entiers sur le web, avec barre latérale et recherche, et partagez des liens avec des personnes sans compte.",
+        "pl": "Publikuj w sieci strony i całe przestrzenie, z paskiem bocznym i wyszukiwaniem, oraz udostępniaj linki osobom bez konta.",
+        "pt": "Publica páginas e espaços inteiros na Web, com barra lateral e pesquisa, e partilha ligações com pessoas sem conta.",
+        "zh": "在网上发布页面和整个空间，带侧边栏和搜索，并与没有账户的人共享链接。",
+        "ru": "Публикуйте в интернете страницы и целые разделы – с боковой панелью и поиском – и делитесь ссылками с людьми без учётной записи.",
+        "es": "Publica páginas y espacios completos en la web, con barra lateral y búsqueda, y comparte enlaces con personas sin cuenta.",
+        "hi": "पेज और पूरे स्पेस वेब पर प्रकाशित करें, साइड बार और खोज के साथ, और बिना खाते वाले लोगों के साथ लिंक साझा करें।",
+        "zh-Hant": "在網上發佈頁面和整個空間，附側邊欄和搜尋，並與沒有帳戶的人分享連結。"
       }
     },
     {
@@ -1318,6 +1348,55 @@
             "es": "Horario laboral",
             "hi": "कार्य समय",
             "zh-Hant": "工作時間"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mail",
+      "audience": "everyone",
+      "multiple": false,
+      "label": {
+        "de": "Möchtest du deine E-Mails in Flowplan lesen?",
+        "en": "Do you want to read your email in Flowplan?",
+        "fr": "Voulez-vous lire vos e-mails dans Flowplan ?",
+        "pl": "Czy chcesz czytać pocztę we Flowplan?",
+        "pt": "Quer ler o seu e-mail no Flowplan?",
+        "zh": "你想在 Flowplan 中阅读邮件吗？",
+        "ru": "Хотите читать почту во Flowplan?",
+        "es": "¿Quieres leer tu correo en Flowplan?",
+        "hi": "क्या आप Flowplan में अपना ईमेल पढ़ना चाहते हैं?",
+        "zh-Hant": "你想在 Flowplan 中閱讀郵件嗎？"
+      },
+      "answers": [
+        {
+          "id": "yes",
+          "label": {
+            "de": "Ja, meine Postfächer hier",
+            "en": "Yes, my mailboxes here",
+            "fr": "Oui, mes boîtes mail ici",
+            "pl": "Tak, moje skrzynki tutaj",
+            "pt": "Sim, as minhas caixas de correio aqui",
+            "zh": "是的，在这里使用我的邮箱",
+            "ru": "Да, мои почтовые ящики здесь",
+            "es": "Sí, mis buzones aquí",
+            "hi": "हाँ, मेरे मेलबॉक्स यहाँ",
+            "zh-Hant": "是的，在這裡使用我的信箱"
+          }
+        },
+        {
+          "id": "no",
+          "label": {
+            "de": "Nein",
+            "en": "No",
+            "fr": "Non",
+            "pl": "Nie",
+            "pt": "Não",
+            "zh": "否",
+            "ru": "Нет",
+            "es": "No",
+            "hi": "नहीं",
+            "zh-Hant": "否"
           }
         }
       ]
