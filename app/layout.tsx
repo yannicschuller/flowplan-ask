@@ -3,11 +3,13 @@ import "./globals.css";
 import { pageLocale } from "@/lib/page";
 import { config } from "@/lib/config";
 import { translate } from "@/lib/i18n";
+import { shareMetadata } from "@/lib/site-share-image";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const t = translate(await pageLocale());
+  const locale = await pageLocale();
+  const t = translate(locale);
   return {
     metadataBase: new URL(config.publicUrl()),
     title: { default: t("Frag Flo · Flowplan", "Ask Flo · Flowplan"), template: "%s · Flowplan" },
@@ -16,6 +18,7 @@ export async function generateMetadata(): Promise<Metadata> {
       "Flo is Flowplan's assistant: it answers questions about Flowplan from the public docs – in the docs and on Discord.",
     ),
     applicationName: "Flowplan Ask",
+    ...shareMetadata(locale),
     icons: { icon: [{ url: "/flo.svg", type: "image/svg+xml" }] },
   };
 }

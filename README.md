@@ -535,6 +535,10 @@ The daily usage (fields as in `/usage`) as a CSV download: header line, RFC 4180
 - **Ratings are anonymous** ([Ratings](#ratings)): the answer id is random and never stored with a subject, session, address or Discord id, and forgotten after 24 hours. With the log on the rating (and the scrubbed comment) is part of the anonymised log entry and is deleted with it; with the log off only counts (day, source, locale, rating, reason) are kept and a comment is dropped. The insight summary gets the 👎-rated questions with their reason – never the comment. The landing page says what is kept.
 - Notice shown to people (docs panel and `/ask`): „Deine Frage geht an Anthropic (Claude) und wird nur aus den öffentlichen Docs beantwortet.“ / "Your question goes to Anthropic (Claude) and is answered only from the public docs."
 
+## Preview images
+
+The image messengers show for a shared link, one per language: `/share-image/de.png` and `/share-image/en.png`, drawn during the build (texts in `lib/site-share-image.ts`; raise its `?v=` with every change). `lib/share-image.tsx` and `assets/share/` (the fonts) are the same in every Flowplan site.
+
 ## Environment variables
 
 | Variable | Required | Meaning |
