@@ -3,16 +3,28 @@
 // HTML, links only to the allow-list, bounded length. Clients still render
 // it as text or safe Markdown – never as HTML. Also defuses what Discord
 // would act on (mass mentions, user/role/channel tags, spoilers).
-import { DISCORD_INVITE, config } from "./config";
+import { DEFAULT_MARKETPLACE_URL, DISCORD_INVITE, config } from "./config";
 import type { Locale } from "./docs";
 
 export const MAX_ANSWER_CHARS = 4000;
 const MAX_INPUT_CHARS = 20_000;
 
 // The links an answer may keep (README "Answers"): the docs, the website,
-// the status page of the hosted services, Flowplan's GitHub repositories
-// and the Discord invite – plus the origin
-// of the configured DOCS_URL (the same docs in production).
+// the status page of the hosted services, the marketplace (its start page
+// and the pages of its entries, nothing else there), Flowplan's GitHub
+// repositories and the Discord invite – plus the origins of the configured
+// DOCS_URL and MARKETPLACE_URL (the same ones in production).
+const ENTRY_PATH = /^\/t\/([a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?)\/?$/;
+const isMarketplace = (origin: string) => origin === DEFAULT_MARKETPLACE_URL || origin === config.marketplaceUrl();
+// The slug of a marketplace entry's page, null for any other address.
+export function entrySlug(href: string): string | null {
+  try {
+    const u = new URL(href);
+    return isMarketplace(u.origin) ? (ENTRY_PATH.exec(u.pathname)?.[1] ?? null) : null;
+  } catch {
+    return null;
+  }
+}
 export function allowedLink(raw: string, docsOrigin = config.docsOrigin()): string | null {
   if (!/^https?:\/\/\S+$/i.test(raw) || raw.length > 600) return null;
   let u: URL;
@@ -28,6 +40,7 @@ export function allowedLink(raw: string, docsOrigin = config.docsOrigin()): stri
   const href = u.href.replace(/\(/g, "%28").replace(/\)/g, "%29");
   // The configured docs, exactly as configured (https in production).
   if (u.origin === docsOrigin) return href;
+  if (isMarketplace(u.origin)) return !u.search && !u.hash && (u.pathname === "/" || ENTRY_PATH.test(u.pathname)) ? href : null;
   if (u.protocol !== "https:" || u.port) return null;
   const host = u.hostname.toLowerCase();
   if (host === "docs.flowplan.org" || host === "flowplan.org" || host === "status.flowplan.org") return href;
@@ -44,17 +57,21 @@ const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b\u200c\u2
 const removed = (locale: Locale) => (locale === "de" ? "[Link entfernt]" : "[link removed]");
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
 
-function bareUrls(text: string, locale: Locale, keep: (s: string) => string) {
+// `allow` is the allow-list, or a stricter one (lib/ask.ts).
+type Allow = (href: string) => string | null;
+const listed: Allow = (href) => allowedLink(href);
+
+function bareUrls(text: string, locale: Locale, allow: Allow, keep: (s: string) => string) {
   return text.replace(URL_RE, (match) => {
     // Closing punctuation after a URL belongs to the sentence.
     const trail = /[.,;:!?)\]}*_]+$/.exec(match)?.[0] ?? "";
     const url = trail ? match.slice(0, -trail.length) : match;
-    const ok = allowedLink(url);
+    const ok = allow(url);
     return (ok ? keep(ok) : removed(locale)) + trail;
   });
 }
 
-function inline(text: string, locale: Locale) {
+function inline(text: string, locale: Locale, allow: Allow) {
   const held: string[] = [];
   const hold = (s: string) => `\ue000${held.push(s) - 1}\ue001`;
   let s = text;
@@ -68,7 +85,7 @@ function inline(text: string, locale: Locale) {
   s = s.replace(/!\[([^\]\n]{0,300})\]\([^)\n]*\)/g, "$1");
   // Links: kept with an allowed address, else only their text.
   s = s.replace(/\[([^\]\n]{0,300})\]\(\s*<?([^)\s>]{0,600})>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g, (_, label: string, href: string) => {
-    const ok = allowedLink(href);
+    const ok = allow(href);
     // The label gets the same clean-up as the rest of the text (mass
     // mentions, tag starts) – it is held back before those steps run.
     const text = label
@@ -77,12 +94,12 @@ function inline(text: string, locale: Locale) {
       .replace(/@(everyone|here)\b/gi, "@​$1")
       .replace(/<(?=[A-Za-z/!?@#:])/g, "‹")
       .trim();
-    if (ok) return hold(`[${text ? bareUrls(text, locale, (u) => u) : ok}](${ok})`);
+    if (ok) return hold(`[${text ? bareUrls(text, locale, allow, (u) => u) : ok}](${ok})`);
     return text;
   });
   // Reference links: their text.
   s = s.replace(/\[([^\]\n]{1,300})\]\[[^\]\n]{0,100}\]/g, "$1");
-  s = bareUrls(s, locale, hold);
+  s = bareUrls(s, locale, allow, hold);
   // Strikethrough and Discord spoilers are not part of the subset.
   s = s.replace(/~~/g, "").replace(/\|\|/g, "");
   // Mass mentions.
@@ -110,7 +127,7 @@ function block(line: string) {
   return l;
 }
 
-export function sanitizeAnswer(input: string, locale: Locale): string {
+export function sanitizeAnswer(input: string, locale: Locale, allow: Allow = listed): string {
   let text = (input || "").slice(0, MAX_INPUT_CHARS).replace(/\r\n?/g, "\n").replace(/\t/g, "  ").replace(INVISIBLE, "");
   text = text.replace(/<!--[\s\S]*?(-->|$)/g, "");
   const out: string[] = [];
@@ -130,7 +147,7 @@ export function sanitizeAnswer(input: string, locale: Locale): string {
     }
     const b = block(line);
     if (b === null) continue;
-    out.push(inline(b, locale));
+    out.push(inline(b, locale, allow));
   }
   if (code) out.push("```" + code.lang, ...code.lines, "```");
   let result = out

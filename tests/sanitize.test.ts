@@ -5,7 +5,7 @@ import { allowedLink, linksIn, MAX_ANSWER_CHARS, sanitizeAnswer } from "../lib/s
 process.env.DOCS_URL = "https://docs.flowplan.org";
 const clean = (s: string, locale: "de" | "en" = "en") => sanitizeAnswer(s, locale);
 
-test("the link allow-list is exactly the docs, the website, the status page, Flowplan's GitHub repositories and the Discord invite", () => {
+test("the link allow-list is exactly the docs, the website, the status page, the marketplace, Flowplan's GitHub repositories and the Discord invite", () => {
   const ok = [
     "https://docs.flowplan.org/en/backup#automatic-backups",
     "https://flowplan.org/de/download",

@@ -1,6 +1,6 @@
 // Every test file gets its own data directory, a known environment, a fake
-// docs site (tests/docs-mock.ts), fake status data (tests/status-mock.ts)
-// and a fake Claude API (tests/anthropic-mock.ts) – never the network. The keys and tokens here
+// docs site (tests/docs-mock.ts), fake status data (tests/status-mock.ts), a
+// fake marketplace (tests/marketplace-mock.ts) and a fake Claude API (tests/anthropic-mock.ts) – never the network. The keys and tokens here
 // are throwaway values generated at runtime.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +19,8 @@ import { leadingZeroBits, powHash } from "../lib/session";
 import { startAnthropicMock } from "./anthropic-mock";
 import { startDocsMock } from "./docs-mock";
 import { startStatusMock } from "./status-mock";
+import { startMarketplaceMock } from "./marketplace-mock";
+import { forgetMarketplace } from "../lib/marketplace";
 import { forgetHostedStatus } from "../lib/hosted-status";
 
 export const BASE = "http://localhost:3000";
@@ -33,7 +35,9 @@ export async function setup() {
   const docs = await startDocsMock();
   const claude = await startAnthropicMock();
   const status = await startStatusMock();
+  const marketplace = await startMarketplaceMock();
   process.env.ASK_DATA_DIR = dir;
+  process.env.MARKETPLACE_URL = marketplace.base;
   process.env.STATUS_SUMMARY_URL = `${status.base}/summary.json`;
   process.env.STATUS_SERVICES_URL = `${status.base}/services.json`;
   process.env.ASK_URL = BASE;
@@ -48,6 +52,7 @@ export async function setup() {
   forgetDocs();
   forgetSettings();
   forgetHostedStatus();
+  forgetMarketplace();
   useAnthropic(new Anthropic({ apiKey: API_KEY, baseURL: claude.base, maxRetries: 0, timeout: 10_000, logLevel: "off" }));
   after(async () => {
     closeDb();
@@ -55,12 +60,14 @@ export async function setup() {
     forgetSettings();
     useAnthropic(null);
     forgetHostedStatus();
+    forgetMarketplace();
     await docs.close();
+    await marketplace.close();
     await status.close();
     await claude.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  return { dir, docs, claude, status };
+  return { dir, docs, claude, status, marketplace };
 }
 
 type Init = RequestInit & { json?: unknown; origin?: string | null; session?: string; bot?: string | null; ip?: string };

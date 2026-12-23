@@ -46,6 +46,9 @@ export const STATUS_PAGE = "https://status.flowplan.org";
 export const DEFAULT_STATUS_SUMMARY_URL = "https://raw.githubusercontent.com/yannicschuller/flowplan-status/status-data/summary.json";
 export const DEFAULT_STATUS_SERVICES_URL = "https://status.flowplan.org/services.json";
 
+// The Flowplan Marketplace, whose entries Flo may name (README "Marketplace entries").
+export const DEFAULT_MARKETPLACE_URL = "https://marketplace.flowplan.org";
+
 // An http(s) address (http only for this machine, for tests and development).
 export function fetchableUrl(value: string): string | null {
   try {
@@ -80,6 +83,14 @@ export const config = {
   // The status data when the settings leave the address empty (the default).
   statusSummaryUrl: () => fetchableUrl(text("STATUS_SUMMARY_URL")) ?? DEFAULT_STATUS_SUMMARY_URL,
   statusServicesUrl: () => fetchableUrl(text("STATUS_SERVICES_URL")) ?? DEFAULT_STATUS_SERVICES_URL,
+  // The marketplace without a trailing slash; null = switched off
+  // (MARKETPLACE_URL=off, like Flowplan's FLOWPLAN_MARKETPLACE_URL).
+  marketplaceUrl: () => {
+    const value = text("MARKETPLACE_URL");
+    if (/^(?:off|false|0)$/i.test(value)) return null;
+    const url = fetchableUrl(value);
+    return url ? new URL(url).origin : DEFAULT_MARKETPLACE_URL;
+  },
   // Origins that may call the public API from a browser (CORS).
   allowedOrigins: () => {
     const list = origins(text("ASK_ALLOWED_ORIGINS"));

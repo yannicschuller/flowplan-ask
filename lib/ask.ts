@@ -2,7 +2,7 @@
 // token or the Discord bot's token), whether Flo is on, the input limits,
 // the Discord allow-list, the block list, the docs excerpts, the limits and
 // the status of the hosted services (fetched by the service, when it may
-// matter), the budget (reserved before the call), then the one model call,
+// matter), marketplace entries that fit (lib/marketplace.ts), the budget (reserved before the call), then the one model call,
 // the sanitised answer (without its sources and report lines – returned as
 // `sources` and `report` – and without any sources section of its own), the
 // real cost, the statistics, the optional log and the answer id for a
@@ -19,9 +19,10 @@ import { recordRejection, remainingToday, reserve, reservedNano, settle, type So
 import { docsIndex, docsTerms, isLocale, pickSections, type Locale, type Section } from "./docs";
 import { leaksPrompt, promptBytes, splitReport, splitSources, stripSourcesTail, userTurn, excerptTitle, type Turn } from "./prompt";
 import { hostedStatus, includeStatus, statusBlock } from "./hosted-status";
+import { knownEntry, marketplaceBlock, marketplaceEntries } from "./marketplace";
 import { ceilingNano, costNano } from "./models";
 import { askClaude, describeError } from "./claude";
-import { linksIn, sanitizeAnswer } from "./sanitize";
+import { allowedLink, entrySlug, linksIn, sanitizeAnswer } from "./sanitize";
 import { logAnswer } from "./qalog";
 import { newAnswerId, rememberAnswer } from "./feedback";
 import { recordTopics } from "./topics";
@@ -171,20 +172,26 @@ export async function askRoute(request: Request): Promise<Response> {
     throw new LimitError("subject", nextMonth(now()));
   }
 
-  // The docs and the status of the hosted services in parallel; the status
-  // never fails a question (unreadable → the block says so).
-  const [index, hosted] = await Promise.all([docsIndex(), hostedStatus(settings).catch(() => ({ ok: false }) as const)]);
-  if (!index) throw new HttpError(502, "unavailable", "The docs cannot be read right now – please try again in a few minutes.");
   // A follow-up question is searched together with the previous one.
   const lastUser = [...input.history].reverse().find((t) => t.role === "user")?.text ?? "";
+  // The docs, the status of the hosted services and the marketplace entries
+  // in parallel; the last two never fail a question (an unreadable status →
+  // the block says so, an unreadable marketplace → no entries).
+  const [index, hosted, entries] = await Promise.all([
+    docsIndex(),
+    hostedStatus(settings).catch(() => ({ ok: false }) as const),
+    marketplaceEntries(input.question, lastUser).catch(() => []),
+  ]);
+  if (!index) throw new HttpError(502, "unavailable", "The docs cannot be read right now – please try again in a few minutes.");
   let sections = pickSections(index, `${input.question}\n${lastUser}`, input.locale, input.page);
   const block = hosted && includeStatus(hosted, `${input.question}\n${lastUser}`) ? statusBlock(hosted) : undefined;
+  const marketplace = marketplaceBlock(entries, input.locale);
   let history = input.history;
-  let user = userTurn({ sections, history, question: input.question, locale: input.locale, status: block });
+  let user = userTurn({ sections, history, question: input.question, locale: input.locale, status: block, marketplace });
   while (promptBytes(user) > MAX_PROMPT_BYTES && (history.length || sections.length > 1)) {
     if (history.length) history = history.slice(1);
     else sections = sections.slice(0, -1);
-    user = userTurn({ sections, history, question: input.question, locale: input.locale, status: block });
+    user = userTurn({ sections, history, question: input.question, locale: input.locale, status: block, marketplace });
   }
 
   const model = settings.model;
@@ -221,7 +228,11 @@ export async function askRoute(request: Request): Promise<Response> {
   if (status === "refusal") raw = FALLBACK.refusal[input.locale];
   else if (status === "max_tokens") raw = raw ? `${raw} …\n\n${FALLBACK.cut[input.locale]}` : `${FALLBACK.cut[input.locale]}\n\n${FALLBACK.empty[input.locale]}`;
   else if (!raw) raw = FALLBACK.empty[input.locale];
-  const clean = sanitizeAnswer(raw, input.locale);
+  // A marketplace entry the list doesn't have is never linked.
+  const clean = sanitizeAnswer(raw, input.locale, (href) => {
+    const slug = entrySlug(href);
+    return slug !== null && !knownEntry(slug) ? null : allowedLink(href);
+  });
   const sources = status === "refusal" ? [] : sourcesOf(clean, sections, cited.indexes);
   // A sources section the model wrote anyway goes – its links already
   // counted above – so a client never shows two headings (one of them,
