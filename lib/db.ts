@@ -274,6 +274,30 @@ const MIGRATIONS: string[] = [
      count INTEGER NOT NULL,
      PRIMARY KEY (day, source, locale, rating, reason)
    );`,
+  // 7: translations of the Discord language channels (lib/translate.ts). A
+  // row is one call's entry in the ledger: 'pending' with the reserved
+  // (maximum) cost while it runs, then the real cost from the usage. Neither
+  // the messages nor the translations are ever stored, nor anything about
+  // who wrote them or where – only counts, tokens and costs.
+  `CREATE TABLE translations (
+     id INTEGER PRIMARY KEY,
+     at INTEGER NOT NULL,
+     day TEXT NOT NULL,
+     month TEXT NOT NULL,
+     messages INTEGER NOT NULL DEFAULT 0,
+     status TEXT NOT NULL CHECK (status IN ('pending','ok','error')),
+     error TEXT NOT NULL DEFAULT '',
+     model TEXT NOT NULL,
+     reserved_nano INTEGER NOT NULL DEFAULT 0,
+     cost_nano INTEGER NOT NULL DEFAULT 0,
+     input_tokens INTEGER NOT NULL DEFAULT 0,
+     output_tokens INTEGER NOT NULL DEFAULT 0,
+     latency_ms INTEGER,
+     settled_at INTEGER
+   );
+   CREATE INDEX translations_month ON translations(month);
+   CREATE INDEX translations_day ON translations(day);
+   CREATE INDEX translations_pending ON translations(status) WHERE status = 'pending';`,
 ];
 export const SCHEMA_VERSION = MIGRATIONS.length;
 

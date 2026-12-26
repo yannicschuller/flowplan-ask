@@ -31,6 +31,10 @@ export type Settings = {
   // (lib/hosted-status.ts): on/off and the two addresses ("" = the default,
   // STATUS_SUMMARY_URL / STATUS_SERVICES_URL or status.flowplan.org's).
   status: { enabled: boolean; summaryUrl: string; servicesUrl: string };
+  // Translations of the Discord language channels (lib/translate.ts): on/off,
+  // their own model and max_tokens, and their own caps per UTC day – batches
+  // and cost – so they never use up the budget of the questions.
+  translate: { enabled: boolean; model: ModelId; maxTokens: number; perDay: number; costPerDayUsd: number };
   // The website configurator (lib/configure.ts, POST /api/configure): on/off,
   // its own model and max_tokens, and its own caps – proposals per day and
   // cost per day for everyone together, proposals per session per hour and
@@ -67,6 +71,7 @@ export const DEFAULT_SETTINGS: Settings = {
   insights: { interval: "daily", model: DEFAULT_MODEL },
   reports: { enabled: true, maxTokens: 1500, perDay: 5 },
   status: { enabled: true, summaryUrl: "", servicesUrl: "" },
+  translate: { enabled: true, model: DEFAULT_MODEL, maxTokens: 6000, perDay: 500, costPerDayUsd: 0.1 },
   configure: { enabled: true, model: DEFAULT_MODEL, maxTokens: 1500, perDay: 200, costPerDayUsd: 0.5, perSessionHour: 5, perSessionDay: 10 },
 };
 
@@ -97,6 +102,9 @@ const RANGES: Record<string, Range> = {
   "logging.retentionDays": { min: 1, max: 365, int: true },
   "reports.maxTokens": { min: 500, max: 4000, int: true },
   "reports.perDay": { min: 1, max: 100, int: true },
+  "translate.maxTokens": { min: 1000, max: 8000, int: true },
+  "translate.perDay": { min: 1, max: 100_000, int: true },
+  "translate.costPerDayUsd": COST,
   "configure.maxTokens": { min: 500, max: 4000, int: true },
   "configure.perDay": { min: 1, max: 100_000, int: true },
   "configure.costPerDayUsd": COST,
@@ -114,7 +122,7 @@ const CHECKS: [string, string][] = [
   ["limits.global.costPerDayUsd", "limits.global.costPerMonthUsd"],
   ["configure.perSessionHour", "configure.perSessionDay"],
 ];
-const BOOLEANS = ["enabled.global", "enabled.docs", "enabled.discord", "logging.enabled", "reports.enabled", "status.enabled", "configure.enabled"];
+const BOOLEANS = ["enabled.global", "enabled.docs", "enabled.discord", "logging.enabled", "reports.enabled", "status.enabled", "translate.enabled", "configure.enabled"];
 // Addresses: "" (the default) or https (http only on localhost), at most 500 characters.
 const URLS = ["status.summaryUrl", "status.servicesUrl"];
 const ID_LISTS = ["discord.channelIds", "discord.roleIds"];
@@ -170,6 +178,11 @@ export function mergeSettings(base: Settings, input: unknown): Settings {
   if (insightsModel !== undefined) {
     if (!isModel(insightsModel)) errors.push(`insights.model: one of ${Object.keys(MODELS).join(", ")}`);
     else set(out, "insights.model", insightsModel);
+  }
+  const translateModel = get(input, "translate.model");
+  if (translateModel !== undefined) {
+    if (!isModel(translateModel)) errors.push(`translate.model: one of ${Object.keys(MODELS).join(", ")}`);
+    else set(out, "translate.model", translateModel);
   }
   const configureModel = get(input, "configure.model");
   if (configureModel !== undefined) {

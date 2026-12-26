@@ -11,7 +11,7 @@ docs widget ──POST /api/session (proof of work)──▶ ┌─────�
             ──POST /api/ask (X-Ask-Session)─────▶ │ flowplan-ask │
 website     ──POST /api/configure (X-Ask-Session)▶│              │
 Discord bot ──POST /api/ask (Bearer bot token)──▶ │  SQLite      │ ──one messages.create────▶ Claude API
-            ──/api/bot/* (Bearer bot token)─────▶ │              │   (per question, summary, draft or proposal)
+            ──/api/bot/* (Bearer bot token)─────▶ │              │   (per question, summary, draft, proposal or translation)
 flowplan-admin ──/api/admin/* (Bearer)──────────▶ └──────────────┘ ──summary.json, services.json──▶ status.flowplan.org
                                                                    ──/api/templates (the public list)──▶ marketplace.flowplan.org
 ```
@@ -25,7 +25,7 @@ flowplan-admin ──/api/admin/* (Bearer)──────────▶ └�
 5. **One Claude call** (`lib/claude.ts`): `client.messages.create` with the model from the settings, `max_tokens` from the settings, `output_config: { effort: "low" }`, the fixed system prompt as one text block with `cache_control: { type: "ephemeral" }`, and a single user turn holding the data blocks. No `tools`, no MCP, no web access, no streaming, no `metadata`.
 6. **Answer** (`lib/sanitize.ts`): `stop_reason` `refusal` → a short fixed refusal; `max_tokens` → the text with a "shortened" note; an answer that repeats a sentence of the system prompt is treated as a refusal. Then the sources line and the classification line are taken off, the sanitiser, the sources, the real cost, the statistics and – only when switched on – the anonymised log.
 
-Besides the questions there are exactly three other kinds of model call, each with its own fixed prompt and budget reservation: the [insight summary](#insights) of the anonymised log – not a question, made on a schedule or by an admin –, the [report draft](#report-drafts) – one per bug report or feature request a person on Discord asks Flo to draft from their conversation – and the [configurator proposal](#configurator) – one per free text on the website's feature configurator.
+Besides the questions there are exactly four other kinds of model call, each with its own fixed prompt and budget reservation: the [insight summary](#insights) of the anonymised log – not a question, made on a schedule or by an admin –, the [report draft](#report-drafts) – one per bug report or feature request a person on Discord asks Flo to draft from their conversation –, the [configurator proposal](#configurator) – one per free text on the website's feature configurator – and the [translation](#translations) of messages from the Discord server's language channels.
 
 ### The prompt
 
@@ -191,6 +191,17 @@ The feature configurator on flowplan.org (flowplan#840, part of the feature assi
 - **Never stored, never logged**: neither the text nor the proposal is kept (the ledger row has only counts, tokens and costs); the Q&A log and the insights are for questions only, whatever `logging.enabled` says.
 - Cost (Haiku 5.5): about 2,000 input tokens (most of them the cacheable system prompt and the block list) and 300–800 output tokens, **≈ $0.0005** per proposal; the reserved worst case about $0.002.
 
+## Translations
+
+The Discord server has a channel per language. The bot sends new messages from the ones other than German and English here in small batches and posts the German text in a channel only the server's admins can open, so the maintainer can read along.
+
+- **One call per batch** (`lib/translate.ts`, `lib/claude.ts` `translateClaude`): `translate.model` (default `claude-haiku-5-5`), `max_tokens` = `translate.maxTokens` (default 6000), `output_config: { effort: "low", format: { type: "json_schema", … } }`, the fixed system prompt of `lib/prompt-translate.ts`. No `tools`, no MCP, no web access, no streaming, no `metadata`.
+- **What goes to Anthropic: only the texts**, numbered, each through the log's scrubber (e-mail addresses, numbers, IP addresses and tokens masked), as data in a delimited block. Never a name, a Discord id, a channel, a language or a time; the bot replaces mentions before it sends them.
+- **Its own budget reservation** (`reserveTranslation` / `settleTranslation`, table `translations`): the monthly budget and the global cost limits (shared with everything else) and its own caps per UTC day (`translate.perDay` calls, `translate.costPerDayUsd`, default $0.10), so translations never use up Flo's budget. `/api/admin/summary` shows the cost as `month.translationsCostUsd`.
+- **The answer is untrusted text**: parsed as JSON, unknown numbers dropped, every text through the answer sanitiser and the scrubber.
+- **Never stored, never logged**: neither the messages nor the translations; the ledger row has only counts, tokens and costs.
+- Cost (Haiku 5.5): a batch of a few short messages is about 800 input and 200 output tokens, **≈ $0.0002**; the reserved worst case about $0.004.
+
 ## Ratings
 
 People rate Flo's answers 👍 or 👎 – with 👎 optionally a reason (`wrong`, `incomplete`, `outdated`, `unclear`, `off_topic`) and a comment (at most 500 characters) – in the docs panel and on Discord (`lib/feedback.ts`, flowplan#1166). The maintainer sees them in flowplan-admin and gets a ready-to-copy prompt for a coding session with the 👎 answers ([Admin API](#get-apiadminfeedbackdays30)); the insight summaries name the topics of badly rated answers ([Insights](#insights)).
@@ -345,6 +356,8 @@ For the Discord bot's moderators (server to server): `Authorization: Bearer <ASK
 
 - `POST /api/bot/feedback` – a [rating](#ratings) of an answer the bot got from `/api/ask`: the body and answers of [`POST /api/feedback`](#post-apifeedback) (`{ "answerId", "rating", "reason"?, "comment"? }` → `{ "ok": true }`; 400 `invalid`, 404 `unknown_answer`, 429 `limit`). The same as `POST /api/feedback` with the bot token. No subject: a rating is never linked to the person.
 
+- `POST /api/bot/translate` – messages of one language channel in German (see [Translations](#translations)): `{ "messages": ["…", "…"] }`, consecutive, oldest first, 1–20 texts of at most 4,000 characters together → `200 { "translations": ["…", ""] }`, one entry per message: the German text, `""` when the message is already German or English, `null` when the model left it out. Errors: 400 `invalid_messages`; 429 `{ error: "limit", scope: "global" | "budget", retryAt }`; 503 `off` (Flo as a whole, `translate.enabled` or the API key off); 502 `upstream` / `no_translation`.
+
 `short` is the short hash flowplan-admin shows for the entry. `actor` is optional and not stored; it must be `"discord-mod"` or the moderator's hashed id (8–128 characters `[A-Za-z0-9+/=_.:-]`) – never a name (400 `invalid_actor`). A bad `subject` is 400 `invalid_subject`.
 
 ## Limits and budget
@@ -357,6 +370,7 @@ All in the settings (admin). Counted only here, in SQLite, atomically (see "How 
 - **Insight summaries** count with their cost against the budget and the global cost limits (never as questions; see [Insights](#insights)).
 - **Configurator proposals**: per session `configure.perSessionHour` and `configure.perSessionDay` (the hashed address × 3), for everyone together `configure.perDay` proposals and `configure.costPerDayUsd` per UTC day; their cost counts against the budget and the global cost limits (never as questions; see [Configurator](#configurator)).
 - **Report drafts**: per person `reports.perDay` drafts per UTC day; their cost counts against the budget, the global and the person's cost limits (never as questions; see [Report drafts](#report-drafts)).
+- **Translations**: `translate.perDay` calls and `translate.costPerDayUsd` per UTC day; their cost counts against the budget and the global cost limits (never as questions; see [Translations](#translations)).
 - **Hard monthly budget** (USD): reached → every question gets 429 `budget` and `/api/status` turns false, until the next month (automatically, nothing to reset) or a raised budget (at once). A budget of 0 stops everything. The **warning threshold** (default 80 %) is shown in the admin summary.
 - **Block list**: subjects (stored as HMACs; the admin sees a 12-character short hash and when it was last seen).
 
@@ -395,6 +409,7 @@ For flowplan-admin (server to server): every request needs `Authorization: Beare
   "insights": { "interval": "daily", "model": "claude-haiku-5-5" }, // interval: off | daily | weekly; model from the allow-list
   "reports": { "enabled": true, "maxTokens": 1500, "perDay": 5 },  // report drafts: maxTokens 500–4000, perDay 1–100
   "status": { "enabled": true, "summaryUrl": "", "servicesUrl": "" }, // status block; URLs "" (default) or https, ≤ 500 characters
+  "translate": { "enabled": true, "model": "claude-haiku-5-5", "maxTokens": 6000, "perDay": 500, "costPerDayUsd": 0.1 }, // translations: maxTokens 1000–8000, perDay 1–100000, costPerDayUsd ≥ 0.01
   "configure": { "enabled": true, "model": "claude-haiku-5-5", "maxTokens": 1500, "perDay": 200, "costPerDayUsd": 0.5,
                  "perSessionHour": 5, "perSessionDay": 10 } // configurator: model from the allow-list, maxTokens 500–4000, perDay 1–100000, costPerDayUsd ≥ 0.01, perSessionHour 1–100 ≤ perSessionDay 1–1000
 }
@@ -416,7 +431,7 @@ For flowplan-admin (server to server): every request needs `Authorization: Beare
 }
 ```
 
-`inputTokens` = input + cache read + cache write tokens. `costUsd` includes reservations of questions still in flight (as the budget does). `month.costUsd` and `month.percent` also include the [insight summaries](#insights), the [report drafts](#report-drafts) and the [configurator proposals](#configurator) (they count against the budget), shown on their own as `month.insightsCostUsd`, `month.draftsCostUsd` and `month.configureCostUsd` (with `month.drafts`, the drafts this month, and `month.draftsOk`, those that gave a draft; `month.configures`, the proposals this month, `month.configuresOk`, those that gave a proposal, and `month.configureRejected`, the configurator requests refused by a limit or because it was off); `status.configure` is the same as `configure` in `/api/status`; `month.feedback` and `today.feedback` are the [ratings](#ratings) of the answers given this month / today (UTC; the latest rating of each answer); `today`, `bySource`, `rejected` and `/usage` are questions only.
+`inputTokens` = input + cache read + cache write tokens. `costUsd` includes reservations of questions still in flight (as the budget does). `month.costUsd` and `month.percent` also include the [insight summaries](#insights), the [report drafts](#report-drafts), the [configurator proposals](#configurator) and the [translations](#translations) (they count against the budget), shown on their own as `month.insightsCostUsd`, `month.draftsCostUsd`, `month.configureCostUsd` and `month.translationsCostUsd` (with `month.drafts`, the drafts this month, and `month.draftsOk`, those that gave a draft; `month.configures`, the proposals this month, `month.configuresOk`, those that gave a proposal, and `month.configureRejected`, the configurator requests refused by a limit or because it was off); `status.configure` is the same as `configure` in `/api/status`; `month.feedback` and `today.feedback` are the [ratings](#ratings) of the answers given this month / today (UTC; the latest rating of each answer); `today`, `bySource`, `rejected` and `/usage` are questions only.
 
 ### `GET /api/admin/usage?from=&to=&granularity=day`
 
@@ -526,7 +541,7 @@ The daily usage (fields as in `/usage`) as a CSV download: header line, RFC 4180
 ## Security and privacy
 
 - **Secrets only from the environment**: `ANTHROPIC_API_KEY` is read by the SDK (`new Anthropic()`), never logged, never returned; failed API calls are logged only as status, error type and request id – never the message or headers. `ASK_ADMIN_TOKEN` and `ASK_BOT_TOKEN` must be at least 24 characters, are compared in constant time and must differ. `ASK_SECRET` (or a key generated once into the data directory, mode 600) signs session tokens and challenges and keys every HMAC.
-- **Nothing personal goes to Anthropic**: only the question, the bounded conversation, doc excerpts and – when it may matter – the public status of the hosted services and matching public marketplace entries (with their authors' public display names). Of the person asking: no names, Discord ids, channel or role ids, IP addresses, session tokens or subjects; no `metadata.user_id`. The insight summary gets only the scrubbed question texts of the anonymised log, whether each was answered, and the maintainer's handled topics (title, status, note – admin text, scrubbed; never who set them). A report draft gets only the kind and the scrubbed texts of the conversation – never the subject or anything about the person. A configurator proposal gets only the block list, the questionnaire answers and the person's text with links, e-mail addresses, numbers and tokens masked; the text and the proposal are never stored or logged.
+- **Nothing personal goes to Anthropic**: only the question, the bounded conversation, doc excerpts and – when it may matter – the public status of the hosted services and matching public marketplace entries (with their authors' public display names). Of the person asking: no names, Discord ids, channel or role ids, IP addresses, session tokens or subjects; no `metadata.user_id`. The insight summary gets only the scrubbed question texts of the anonymised log, whether each was answered, and the maintainer's handled topics (title, status, note – admin text, scrubbed; never who set them). A report draft gets only the kind and the scrubbed texts of the conversation – never the subject or anything about the person. A configurator proposal gets only the block list, the questionnaire answers and the person's text with links, e-mail addresses, numbers and tokens masked; the text and the proposal are never stored or logged. A translation gets only the scrubbed texts of the messages – never who wrote them, where or when; neither the messages nor the translations are stored or logged.
 - **Prompt injection**: question, conversation, docs and marketplace entries are delimited data; the system prompt forbids following instructions in them, revealing itself, role play and non-Flowplan topics; and whatever the model returns passes the sanitiser and the prompt-leak check. The model has no tools, so an injection can at most change the text of one answer.
 - **Abuse**: proof-of-work sessions, per-subject, per-address, global and budget limits, the block list, body size and length limits, 2-hour sessions. The SDK retries a failed call at most once (45 s timeout); a request that died with the process keeps its reserved cost.
 - **No IP addresses stored**: addresses are used only through `ipKey()`, a daily rotating HMAC. Subjects are HMACs and are emptied from the ledger after 40 days (the counts stay for the statistics, 400 days).

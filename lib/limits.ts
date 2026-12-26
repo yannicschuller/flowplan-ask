@@ -47,9 +47,14 @@ export function draftsNano(column: "month" | "day", key: string, subject?: strin
 export function configureNano(column: "month" | "day", key: string) {
   return one<{ nano: number }>(`SELECT ${SPENT} AS nano FROM configures WHERE ${column}=?`, key)?.nano ?? 0;
 }
+// What the translations spent (their own calls, lib/translate.ts): part of
+// the global cost and the budget, never of anyone's question counts.
+export function translationsNano(column: "month" | "day", key: string) {
+  return one<{ nano: number }>(`SELECT ${SPENT} AS nano FROM translations WHERE ${column}=?`, key)?.nano ?? 0;
+}
 const withInsights = (t: Totals, column: "month" | "day", key: string): Totals => ({
   questions: t.questions,
-  nano: t.nano + insightsNano(column, key) + draftsNano(column, key) + configureNano(column, key),
+  nano: t.nano + insightsNano(column, key) + draftsNano(column, key) + configureNano(column, key) + translationsNano(column, key),
 });
 const monthTotals = (at: number) => withInsights(totals("month=?", monthKey(at)), "month", monthKey(at));
 const dayTotals = (at: number) => withInsights(totals("day=?", dayKey(at)), "day", dayKey(at));
@@ -212,7 +217,9 @@ export function settleStale(at = now(), olderThanMs = 10 * MINUTE) {
   for (const q of staleDrafts) settleDraft(q.id, { status: "error", error: "interrupted", costNano: q.reserved_nano }, at);
   const staleConfigures = all<{ id: number; reserved_nano: number }>("SELECT id,reserved_nano FROM configures WHERE status='pending' AND at<?", at - olderThanMs);
   for (const q of staleConfigures) settleConfigure(q.id, { status: "error", error: "interrupted", costNano: q.reserved_nano }, at);
-  return stale.length + staleInsights.length + staleDrafts.length + staleConfigures.length;
+  const staleTranslations = all<{ id: number; reserved_nano: number }>("SELECT id,reserved_nano FROM translations WHERE status='pending' AND at<?", at - olderThanMs);
+  for (const q of staleTranslations) settleTranslation(q.id, { status: "error", error: "interrupted", costNano: q.reserved_nano }, at);
+  return stale.length + staleInsights.length + staleDrafts.length + staleConfigures.length + staleTranslations.length;
 }
 
 // ---- the insight summaries (lib/insights.ts) ------------------------------
@@ -498,6 +505,56 @@ export function settleConfigure(id: number, o: ConfigureOutcome, at = now()) {
 export const configureReservedNano = (id: number) =>
   one<{ reserved_nano: number }>("SELECT reserved_nano FROM configures WHERE id=? AND status='pending'", id)?.reserved_nano ?? 0;
 
+// ---- the translations (lib/translate.ts) --------------------------------------
+// A translation is not a question either: its own row in `translations`, its
+// own reservation, the same rule. In one BEGIN IMMEDIATE transaction: the
+// monthly budget and the global cost limits (shared with everything else)
+// and the translations' own caps per UTC day (settings.translate perDay,
+// costPerDayUsd); then the maximum cost is reserved.
+export function reserveTranslation(input: { settings: Settings; model: ModelId; messages: number; ceilingNano: number; at?: number }): number {
+  const at = input.at ?? now();
+  const day = dayKey(at);
+  const t = input.settings.translate;
+  const result = transaction((): number | { scope: LimitScope; retryAt: number } => {
+    const shared = insightBreach(input.settings, input.ceilingNano, at);
+    if (shared) return shared;
+    const calls = one<{ n: number }>("SELECT COUNT(*) AS n FROM translations WHERE day=?", day)?.n ?? 0;
+    if (calls >= t.perDay || translationsNano("day", day) + input.ceilingNano > nano(t.costPerDayUsd)) return { scope: "global", retryAt: nextDay(at) };
+    const r = run(
+      "INSERT INTO translations(at,day,month,messages,status,model,reserved_nano) VALUES(?,?,?,?,'pending',?,?)",
+      at,
+      day,
+      monthKey(at),
+      input.messages,
+      input.model,
+      input.ceilingNano,
+    );
+    return Number(r.lastInsertRowid);
+  });
+  if (typeof result === "number") return result;
+  throw new LimitError(result.scope, result.retryAt);
+}
+
+// Replaces a translation's reservation by its real cost.
+export function settleTranslation(id: number, o: DraftOutcome, at = now()) {
+  run(
+    `UPDATE translations SET status=?, error=?, cost_nano=?, reserved_nano=0, input_tokens=?, output_tokens=?, latency_ms=?, settled_at=?
+     WHERE id=? AND status='pending'`,
+    o.status,
+    (o.error ?? "").slice(0, 40),
+    Math.max(0, Math.round(o.costNano)),
+    o.inputTokens ?? 0,
+    o.outputTokens ?? 0,
+    o.latencyMs ?? null,
+    at,
+    id,
+  );
+}
+
+// The worst case reserved for a pending translation (0 once settled).
+export const translationReservedNano = (id: number) =>
+  one<{ reserved_nano: number }>("SELECT reserved_nano FROM translations WHERE id=? AND status='pending'", id)?.reserved_nano ?? 0;
+
 export const RETENTION = { subjectDays: 40, statsDays: 400 };
 // Subjects and hashed addresses are kept only as long as the monthly limits need them.
 export function purgeLedger(at = now()) {
@@ -512,5 +569,6 @@ export function purgeLedger(at = now()) {
   run("DELETE FROM insights WHERE day<?", before);
   run("DELETE FROM drafts WHERE day<?", before);
   run("DELETE FROM configures WHERE day<?", before);
+  run("DELETE FROM translations WHERE day<?", before);
   run("DELETE FROM rating_counts WHERE day<?", before);
 }

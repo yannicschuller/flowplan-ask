@@ -17,7 +17,7 @@ import { topics } from "./topics";
 import { purgeLog, readLog } from "./qalog";
 import { listInsights, markInsightHandled, purgeInsights, readInsight, runInsights } from "./insights";
 import { MAX_HANDLED_TOPICS, addHandledTopic, editHandledTopic, listHandledTopics, removeHandledTopic } from "./handled-topics";
-import { configureCapBreach, configureNano, draftsNano, insightsNano } from "./limits";
+import { configureCapBreach, configureNano, draftsNano, insightsNano, translationsNano } from "./limits";
 import type { Source } from "./limits";
 import { feedbackPrompt, feedbackStats, feedbackSummary, markFeedbackHandled } from "./feedback";
 
@@ -61,7 +61,9 @@ export function adminSummary(at = now()) {
   const configureMonth = configureNano("month", month);
   const configures = one<{ n: number; ok: number }>("SELECT COUNT(*) AS n, COALESCE(SUM(status='ok'),0) AS ok FROM configures WHERE month=?", month) ?? { n: 0, ok: 0 };
   const configureRejected = one<{ n: number }>("SELECT COALESCE(SUM(count),0) AS n FROM rejections WHERE substr(day,1,7)=? AND source='configure'", month)?.n ?? 0;
-  const spentMonth = m.nano + insightsMonth + draftsMonth + configureMonth;
+  // And the translations of the Discord language channels (lib/translate.ts).
+  const translationsMonth = translationsNano("month", month);
+  const spentMonth = m.nano + insightsMonth + draftsMonth + configureMonth + translationsMonth;
   const budgetUsd = settings.monthlyBudgetUsd;
   const rejected = { subject: 0, global: 0, budget: 0, off: 0 };
   for (const r of all<{ scope: keyof typeof rejected; n: number }>("SELECT scope, SUM(count) AS n FROM rejections WHERE substr(day,1,7)=? AND source IN ('docs','discord') GROUP BY scope", month))
@@ -88,6 +90,7 @@ export function adminSummary(at = now()) {
       configuresOk: configures.ok,
       configureCostUsd: usd(configureMonth),
       configureRejected,
+      translationsCostUsd: usd(translationsMonth),
       budgetUsd,
       percent: budgetUsd > 0 ? Math.round((usd(spentMonth) / budgetUsd) * 1000) / 10 : 100,
       feedback: feedback.month,

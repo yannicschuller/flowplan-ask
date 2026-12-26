@@ -4,12 +4,14 @@
 // The answer is the short hash flowplan-admin shows – never the subject.
 // POST /api/bot/report-draft drafts a bug report or feature request from a
 // conversation the bot sends (lib/draft.ts); POST /api/bot/feedback rates
-// an answer (lib/feedback.ts).
+// an answer (lib/feedback.ts); POST /api/bot/translate gives messages of a
+// language channel in German (lib/translate.ts).
 import { config } from "./config";
 import { HttpError, bearer, clientIp, json, readJson } from "./http";
 import { LIMITS, ipKey, limit } from "./rate-limit";
 import { safeEqual } from "./secret";
 import { DRAFT_MAX_BODY, reportDraft } from "./draft";
+import { TRANSLATE_LIMITS, translate } from "./translate";
 import { botFeedback } from "./feedback";
 import { block, shortHash, subjectKey, unblockKey, validDiscordSubject } from "./subjects";
 
@@ -35,6 +37,8 @@ export async function botRoute(request: Request, name: string) {
   if (name === "report-draft") return reportDraft(await readJson(request, DRAFT_MAX_BODY));
   // A rating of an answer (lib/feedback.ts) – the same as POST /api/feedback with the bot token.
   if (name === "feedback") return botFeedback(request);
+  // Messages of a language channel in German (lib/translate.ts).
+  if (name === "translate") return translate(await readJson(request, TRANSLATE_LIMITS.body));
   if (name !== "block" && name !== "unblock") throw new HttpError(404, "not_found", "Not found.");
   const body = await readJson(request, 4096);
   const subject = validDiscordSubject(body.subject);

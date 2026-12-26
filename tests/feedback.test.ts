@@ -51,12 +51,12 @@ beforeEach(() => {
   for (const t of ["questions", "qa_log", "rateable_answers", "rating_counts", "rate_limits", "insights"]) run(`DELETE FROM ${t}`);
 });
 
-test("the migration: version 6 adds the answer id and the rating tables", () => {
-  assert.equal(SCHEMA_VERSION, 6);
+test("the migration: versions 6 and 7 add the answer id, the rating tables and the translations", () => {
+  assert.equal(SCHEMA_VERSION, 7);
   const mem = new DatabaseSync(":memory:");
   migrate(mem);
   const tables = (mem.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map((r) => r.name);
-  for (const t of ["log_ratings", "rateable_answers", "rating_counts"]) assert.ok(tables.includes(t), t);
+  for (const t of ["log_ratings", "rateable_answers", "rating_counts", "translations"]) assert.ok(tables.includes(t), t);
   const cols = (mem.prepare("PRAGMA table_info(qa_log)").all() as { name: string }[]).map((r) => r.name);
   assert.ok(cols.includes("answer_id"));
   // No column for anything personal next to an answer id.
